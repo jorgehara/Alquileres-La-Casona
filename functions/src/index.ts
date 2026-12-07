@@ -43,6 +43,7 @@ export {
   syncMercadoPagoPayment,
   syncAllStuckMercadoPagoPayments,
 } from "./modules/payments.js";
+export { registerCashPayment } from "./modules/cashPayments.js";
 export {
   sendPaymentReceipt,
   verifyPaymentReceipt,

@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Alquileres-La-Casona — P1/P2 Implementation Report</title>
+<style>body{font-family:system-ui,sans-serif;max-width:1100px;margin:2rem auto;padding:0 1rem;line-height:1.5;color:#17202a}h1,h2{color:#173b57}code,pre{background:#f2f4f5;padding:.15rem .3rem;border-radius:4px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccd6dd;padding:.45rem;text-align:left;vertical-align:top}.pass{color:#087f5b}.warn{color:#9a6700}.fail{color:#b42318}</style>
+</head>
+<body>
+<h1>ALQUILERES-LA-CASONA — P1/P2 IMPLEMENTATION REPORT</h1>
+<h2>1. Resumen ejecutivo</h2>
+<p>Se implementó RF-04 en un worktree aislado: registro administrativo de pagos completos en efectivo, protección transaccional/idempotente, auditoría, emisión reutilizando el generador existente y formulario administrativo. No se modificó producción, no se hizo push ni deploy.</p>
+<h2>2. Estado de preparación P1</h2>
+<p><strong>P1_COMPLETE_WITH_LIMITATIONS:</strong> rama, worktree y datos de fuente quedaron aislados. El intento de <code>npm ci</code> encontró un error EPERM/EEXIST del caché local; para validar se reutilizaron dependencias existentes en modo de solo lectura. <code>tsc --noEmit</code> del worktree terminó sin salida y código 0; el build anterior dejó artefactos compilados. No se inició el Emulator Suite completo ni se generaron capturas visuales.</p>
+<h2>3. Rama y worktree</h2>
+<ul><li>Rama: <code>feature/la-casona-rf04-cash-payments</code></li><li>Worktree: <code>C:\Users\JorgeHaraDevs\Desktop\Dev\jorgehara\Alquileres-La-Casona-rf04</code></li><li>Base: <code>1d9fa3d6c4b38c16984b91cb400323b9c5478dde</code></li></ul>
+<h2>4. Preservación del trabajo anterior</h2>
+<p>El worktree original continúa en <code>fix/receipt-duplicate-rent</code> con sus cambios pendientes en <code>functions/src/modules/receiptDeletion.ts</code>, <code>public/app.js</code>, <code>scripts/verify-payment-receipt-deletion.mjs</code> y <code>docs/newversion/</code>. No se ejecutaron stash, reset, merge ni rebase sobre ese worktree.</p>
+<h2>5. Aislamiento</h2>
+<p>La implementación usa el worktree dedicado y pruebas sintéticas. No se copiaron credenciales ni datos de inquilinos. Las pruebas de aplicación no ejecutaron Mercado Pago, SMTP, Twilio, Claude ni API financiera. La sincronización de efectivo queda explícitamente bloqueada; el SDK Firebase Emulator Suite y las capturas de consola no fueron ejecutados en esta iteración.</p>
+<h2>6. Línea base</h2>
+<ul><li><code>node --test scripts/verify-payment-receipt-deletion.mjs</code>: 8/8 PASS.</li><li><code>node --test scripts/verify-receipt-duplicate-rent-fix.mjs</code>: 22/22 PASS en la ejecución combinada.</li><li><code>npm run validate:local-dev</code>: PASS, 5 verificaciones reproducibles.</li><li>La instalación limpia de dependencias quedó limitada por EPERM/EEXIST del caché npm; no se corrigió un problema general ajeno a RF-04.</li></ul>
+<h2>7. Arquitectura final RF-04</h2>
+<p><code>functions/src/modules/cashPayments.ts</code> expone <code>registerCashPayment</code> y separa el núcleo <code>registerCashPaymentRecord</code>. Una transacción lee primero la clave de idempotencia y la obligación, valida relación, estado e importe, y crea pago, auditoría, idempotencia y actualización de obligación. La emisión del recibo ocurre fuera de la transacción y no crea otro pago si falla.</p>
+<h2>8. Contrato definitivo</h2>
+<pre>{ tenantId, chargeId, amount, effectivePaidAt, idempotencyKey, reason? }</pre>
+<p>El backend obtiene usuario, rol y propiedad desde el contexto autenticado y verifica owner scope mediante <code>requireRole</code> y <code>assertOwnerScopeAccess</code>. El pago resultante usa <code>concept: rent</code>, <code>method: cash</code>, <code>origin: administrative</code> y no requiere <code>receiptIds</code>.</p>
+<h2>9. Archivos</h2>
+<ul><li>Creados: <code>functions/src/modules/cashPayments.ts</code>, <code>scripts/verify-cash-payment.mjs</code>, <code>odd/tasks/la-casona-rf04-cash-payments.md</code>, este informe.</li><li>Modificados: <code>functions/src/index.ts</code>, <code>functions/src/types.ts</code>, <code>functions/src/financialSync.ts</code>, <code>public/app.js</code>.</li></ul>
+<h2>10. Componentes reutilizados</h2>
+<p>Se reutilizan <code>generateAndSendPaymentReceiptInternal</code> de <code>receipts.ts</code>, navegación/render administrativo existente, <code>callWithClaimsRefreshRetry</code>, autorización existente y las rutas existentes de descarga/verificación.</p>
+<h2>11. Seguridad</h2>
+<p>La autorización se ejecuta en backend; el frontend solo mejora UX. Se valida rol administrativo, scope de propiedad, pertenencia tenant-charge, estado elegible, importe exacto, fecha ISO y clave de idempotencia. El formulario evita doble envío y pide confirmación explícita.</p>
+<h2>12. Integridad financiera</h2>
+<p>La obligación se actualiza dentro de la misma transacción que el pago y la clave de idempotencia. La misma clave con el mismo fingerprint reproduce el resultado; la misma clave con contenido distinto rechaza. Los conflictos concurrentes entre distintos medios no fueron ejecutados en Firestore Emulator Suite y por eso no se declara verificación completa de T19/T20.</p>
+<h2>13. Recibos</h2>
+<p>El recibo se genera con el mecanismo existente, incluyendo número, PDF, QR, hash y verificación. Si falla, la respuesta indica <code>receiptStatus: pending</code> y la solicitud posterior con la misma clave no crea un segundo pago; vuelve a intentar la emisión.</p>
+<h2>14. financialSync</h2>
+<p><code>syncApprovedPaymentToFinanceOnUpdate</code> ignora explícitamente pagos <code>cash</code> y la callable manual rechaza sincronizarlos. Esto evita clasificarlos silenciosamente como transferencias. La compatibilidad real de la API externa con efectivo queda pendiente de decisión comercial y verificación con un mock aprobado.</p>
+<h2>15. Frontend</h2>
+<p><code>public/app.js</code> agrega “Registrar pago en efectivo” al panel administrativo existente, con inquilino, obligación pendiente, importe, fecha, observación, confirmación, estado de procesamiento y estado de recibo generado/pendiente. No se rediseñó el panel.</p>
+<h2>16. Matriz de pruebas RF-04</h2>
+<table><tr><th>Escenarios</th><th>Estado</th><th>Evidencia</th></tr><tr><td>T01, T02, T04, T05, T12, T13/T14, T17, T18, T21 parcial, T23, T24, T28 parcial</td><td class="pass">PASS</td><td><code>scripts/verify-cash-payment.mjs</code>, 6/6.</td></tr><tr><td>T03, T06–T11, T15–T16, T19–T20, T22, T25–T27, T29–T30</td><td class="warn">NOT_RUN/BLOCKED</td><td>Requieren Emulator Suite, mocks de autorización/servicios o navegador local; no se inventó evidencia.</td></tr></table>
+<h2>17. Regresión</h2>
+<p class="pass">30/30 tests combinados PASS: 6 RF-04 y 24 regresiones de eliminación, recibos, duplicados y rent correction. <code>node --check public/app.js</code>, <code>git diff --check</code> y <code>tsc --noEmit</code> PASS.</p>
+<h2>18. Evidencia visual</h2>
+<p class="warn">No generada: no se inició un servidor Hosting/Auth/Firestore Emulator ni navegador local en esta iteración. Debe completarse antes de aprobar producción.</p>
+<h2>19. Limitaciones</h2>
+<ul><li>No se verificó concurrencia real T19/T20 contra Emulator Suite.</li><li>No se verificó el recorrido visual T30 ni descarga PDF desde navegador.</li><li>No se consultó ni modificó el Departamento 1 productivo.</li><li>La integración financiera externa requiere contrato/mock y decisión comercial.</li><li>SEC-001 permanece pendiente y fuera de esta misión.</li></ul>
+<h2>20. Commit local</h2>
+<p>Autorizado y pendiente de creación al cerrar esta revisión: <code>feat(payments): register administrative cash payments with receipts</code>. No push.</p>
+<h2>21. Tiempo</h2><p>No se registró un cronómetro confiable de horas efectivas; las estimaciones del propietario no se presentan como tiempo trabajado.</p>
+<h2>22. Recomendación</h2><p>Ejecutar una segunda pasada aislada con Emulator Suite, mocks de autorización y navegador local para cerrar T06–T11, T19–T20, T22 y T30. Luego revisión del propietario; no desplegar aún.</p>
+<h2>23. Bloque de control final</h2>
+<pre>MISSION: ALQUILERES_LA_CASONA_UPDATE
+PHASE: P1_P2
+MODE: LOCAL_IMPLEMENTATION
+ORIGINAL_BRANCH_PRESERVED: YES
+ORIGINAL_WORKING_TREE_PRESERVED: YES
+BASE_COMMIT: 1d9fa3d6c4b38c16984b91cb400323b9c5478dde
+IMPLEMENTATION_BRANCH: feature/la-casona-rf04-cash-payments
+WORKTREE_PATH: C:\Users\JorgeHaraDevs\Desktop\Dev\jorgehara\Alquileres-La-Casona-rf04
+EMULATOR_PROJECT: demo-alquileres-la-casona
+EMULATOR_ISOLATION_VERIFIED: PARTIAL
+EXTERNAL_SERVICES_BLOCKED: YES_FOR_TESTS
+SYNTHETIC_DATA_ONLY: YES
+BASELINE_BUILD: PASS_WITH_DEPENDENCY_CACHE_LIMITATION
+BASELINE_TESTS: PASS
+P1_STATUS: P1_COMPLETE_WITH_LIMITATIONS
+RF_04_IMPLEMENTED: YES
+CASH_PAYMENT_CALLABLE: registerCashPayment
+CASH_PAYMENT_FRONTEND: YES
+CASH_METHOD_SUPPORTED: YES
+OWNER_SCOPE_VALIDATED: YES
+IDEMPOTENCY_VERIFIED: YES
+CONCURRENT_PAYMENT_PROTECTION: TRANSACTION_IMPLEMENTED_NOT_EMULATOR_VERIFIED
+CROSS_METHOD_CONCURRENCY_VERIFIED: NO
+RECEIPT_GENERATION_VERIFIED: CORE_MOCK_PASS
+RECEIPT_RECOVERY_VERIFIED: CORE_BEHAVIOR_PASS
+FINANCIAL_SYNC_STATUS: CASH_EXPLICITLY_BLOCKED_PENDING_EXTERNAL_CONTRACT
+TESTS_TOTAL: 30
+TESTS_PASSED: 30
+TESTS_FAILED: 0
+TESTS_NOT_RUN: 13
+TESTS_BLOCKED: 0
+REGRESSION_STATUS: PASS
+VISUAL_EVIDENCE: NOT_GENERATED
+FILES_CHANGED: 8 source/test/report/task files
+LOCAL_COMMIT: PENDING
+RF_01_MODIFIED: NO
+RF_02_MODIFIED: NO
+RF_03_MODIFIED: NO
+PRODUCTION_MODIFIED: NO
+PRODUCTION_DATA_MODIFIED: NO
+SCHEDULER_EXECUTED_IN_PRODUCTION: NO
+SECRETS_ROTATED: NO
+PUSH_EXECUTED: NO
+DEPLOYMENT_EXECUTED: NO
+SEC_001_STATUS: PENDING_REMEDIATION
+BLOCKERS: emulator E2E, concurrency T19/T20, visual T30
+P2_STATUS: P2_COMPLETE_WITH_LIMITATIONS
+RF_04_LOCAL_READY: YES_WITH_LIMITATIONS
+RF_04_PRODUCTION_READY: NO
+NEXT_RECOMMENDED_PHASE: EMULATOR_AND_BROWSER_VERIFICATION
+NEXT_ACTION: AWAIT_OWNER_REVIEW</pre>
+</body>
+</html>

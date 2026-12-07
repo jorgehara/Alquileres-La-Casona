@@ -24,6 +24,9 @@ export const syncApprovedPaymentToFinanceOnUpdate = onDocumentUpdated(
     const after = event.data?.after.data() ?? {};
     const beforeStatus = String(before.status ?? "");
     const afterStatus = String(after.status ?? "");
+    if (String(after.method ?? "") === "cash") {
+      return;
+    }
     if (!SYNCABLE_STATUSES.has(afterStatus) || SYNCABLE_STATUSES.has(beforeStatus)) {
       return;
     }
@@ -50,6 +53,12 @@ async function syncPayment(paymentId: string) {
   }
 
   const payment = paymentDocument.data() ?? {};
+  if (String(payment.method ?? "") === "cash") {
+    throw new HttpsError(
+      "failed-precondition",
+      "Los pagos en efectivo no se sincronizan mediante el flujo externo de alquileres.",
+    );
+  }
   if (!SYNCABLE_STATUSES.has(String(payment.status ?? ""))) {
     throw new HttpsError("failed-precondition", "El pago todavía no está aprobado.");
   }

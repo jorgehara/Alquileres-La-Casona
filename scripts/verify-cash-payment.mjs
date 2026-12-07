@@ -1,0 +1,180 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import vm from "node:vm";
+import test from "node:test";
+
+const root = new URL("../", import.meta.url);
+const read = (path) => readFileSync(new URL(path, root), "utf8");
+const ts = createRequire(
+  "C:/Users/JorgeHaraDevs/Desktop/Dev/jorgehara/Alquileres-La-Casona/functions/package.json",
+)("typescript");
+
+function loadCore(dependencies) {
+  const source = read("functions/src/modules/cashPayments.ts");
+  const start = source.indexOf("export async function registerCashPaymentRecord");
+  const end = source.length;
+  assert.notEqual(start, -1, "cash payment core must exist");
+  const compiled = ts.transpileModule(
+    source.slice(start, end).replace("export async function", "async function"),
+    { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
+  ).outputText;
+  return vm.runInNewContext(`${compiled}\nregisterCashPaymentRecord`, dependencies);
+}
+
+function fixture({ chargeStatus = "pending", existingIdempotency = null } = {}) {
+  const calls = [];
+  let paymentSequence = 0;
+  const charge = {
+    id: "charge-1",
+    tenantId: "tenant-1",
+    propertyId: "property-1",
+    period: "2026-12",
+    total: 1000,
+    status: chargeStatus,
+  };
+  const idempotency = existingIdempotency;
+  const docs = new Map();
+  const refs = {
+    charge: { path: "charges/charge-1", kind: "charge" },
+    idempotency: { path: "paymentIdempotency/key-1", kind: "idempotency" },
+  };
+  const db = {
+    collection(name) {
+      return {
+        doc(id) {
+          if (name === "charges") return refs.charge;
+          if (name === "paymentIdempotency") return refs.idempotency;
+          if (name === "payments") {
+            const paymentId = id || `cash-payment-${++paymentSequence}`;
+            return { path: `payments/${paymentId}`, kind: "payment", id: paymentId };
+          }
+          if (name === "auditLogs") {
+            const auditId = id || "audit-1";
+            return { path: `auditLogs/${auditId}`, kind: "audit", id: auditId };
+          }
+          throw new Error(`Unexpected collection: ${name}`);
+        },
+      };
+    },
+    async runTransaction(callback) {
+      const tx = {
+        async get(ref) {
+          calls.push(["get", ref.path]);
+          if (ref.kind === "charge") return { exists: true, id: ref.id, data: () => charge };
+          if (ref.kind === "idempotency") {
+            return idempotency
+              ? { exists: true, id: "key-1", data: () => idempotency }
+              : { exists: false, id: "key-1", data: () => undefined };
+          }
+          return { exists: false, data: () => undefined };
+        },
+        create(ref, data) {
+          calls.push(["create", ref.path, data]);
+          docs.set(ref.path, data);
+        },
+        update(ref, data) {
+          calls.push(["update", ref.path, data]);
+          Object.assign(charge, data);
+        },
+      };
+      return callback(tx);
+    },
+  };
+  class HttpsError extends Error {
+    constructor(code, message) {
+      super(message);
+      this.code = code;
+    }
+  }
+  return {
+    calls,
+    charge,
+    docs,
+    dependencies: {
+      db,
+      HttpsError,
+      nowIso: () => "2026-12-10T15:00:00.000Z",
+      generateReceipt: async (paymentId) => ({ ok: true, receiptId: `payment_${paymentId}` }),
+    },
+  };
+}
+
+const request = {
+  tenantId: "tenant-1",
+  chargeId: "charge-1",
+  amount: 1000,
+  effectivePaidAt: "2026-12-10",
+  idempotencyKey: "key-1",
+  actorUid: "admin-1",
+  actorEmail: "admin@example.test",
+};
+
+test("registers a full cash payment transactionally and generates a receipt", async () => {
+  const fixtureData = fixture();
+  const fn = loadCore(fixtureData.dependencies);
+  const result = await fn(request, fixtureData.dependencies);
+  assert.equal(result.ok, true);
+  assert.equal(result.status, "approved");
+  assert.equal(result.receiptStatus, "generated");
+  assert.equal(fixtureData.charge.status, "paid");
+  const paymentCreate = fixtureData.calls.find(
+    ([kind, path]) => kind === "create" && String(path).startsWith("payments/"),
+  );
+  assert.equal(paymentCreate?.[2]?.method, "cash");
+  assert.equal(paymentCreate?.[2]?.origin, "administrative");
+  assert.ok(
+    fixtureData.calls.some(
+      ([kind, path]) => kind === "create" && String(path).startsWith("auditLogs/"),
+    ),
+  );
+  assert.ok(fixtureData.calls.some(([kind]) => kind === "create"));
+  assert.ok(fixtureData.calls.some(([kind]) => kind === "update"));
+});
+
+test("rejects an already paid charge", async () => {
+  const fixtureData = fixture({ chargeStatus: "paid" });
+  const fn = loadCore(fixtureData.dependencies);
+  await assert.rejects(fn(request, fixtureData.dependencies), { code: "failed-precondition" });
+});
+
+test("rejects an amount that does not equal the charge total", async () => {
+  const fixtureData = fixture();
+  const fn = loadCore(fixtureData.dependencies);
+  await assert.rejects(fn({ ...request, amount: 999 }, fixtureData.dependencies), { code: "failed-precondition" });
+});
+
+test("replays the prior result for the same idempotency key", async () => {
+  const fixtureData = fixture({
+    existingIdempotency: {
+      fingerprint: "tenant-1|charge-1|1000.00|2026-12-10",
+      paymentId: "cash-payment-existing",
+      status: "approved",
+      receiptStatus: "generated",
+    },
+  });
+  const fn = loadCore(fixtureData.dependencies);
+  const result = await fn(request, fixtureData.dependencies);
+  assert.equal(result.paymentId, "cash-payment-existing");
+  assert.equal(result.replayed, true);
+  assert.equal(fixtureData.calls.filter(([kind]) => kind === "create").length, 0);
+});
+
+test("rejects reuse of an idempotency key with different content", async () => {
+  const fixtureData = fixture({
+    existingIdempotency: {
+      fingerprint: "tenant-1|charge-1|900|2026-12-10",
+      paymentId: "cash-payment-existing",
+      status: "approved",
+    },
+  });
+  const fn = loadCore(fixtureData.dependencies);
+  await assert.rejects(fn(request, fixtureData.dependencies), { code: "already-exists" });
+});
+
+test("does not require transfer receipt ids or invoke an external payment provider", () => {
+  const source = read("functions/src/modules/cashPayments.ts");
+  assert.match(source, /method:\s*["']cash["']/);
+  assert.doesNotMatch(source, /submitContingencyTransferPayment/);
+  assert.doesNotMatch(source, /mercadopago/i);
+});
