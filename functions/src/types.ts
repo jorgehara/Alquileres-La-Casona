@@ -19,7 +19,7 @@ export type DerivedChargeStatus =
   | "paid"
   | "cancelled";
 
-export type PaymentMethod = "transfer" | "mercado_pago";
+export type PaymentMethod = "transfer" | "mercado_pago" | "cash";
 
 export type PaymentStatus =
   | "reported"

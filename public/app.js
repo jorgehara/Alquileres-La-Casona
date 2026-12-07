@@ -196,6 +196,13 @@ const SCOPED_ADMIN_REFRESH_INTERVAL_MS = 60000;
 document.body.classList.add("session-pending");
 
 const elements = {
+  cashPaymentTenantSelect: null,
+  cashPaymentChargeSelect: null,
+  cashPaymentAmount: null,
+  cashPaymentDate: null,
+  cashPaymentReason: null,
+  cashPaymentForm: null,
+  cashPaymentSubmitButton: null,
   authScreen: document.querySelector("#auth-screen"),
   loadingSessionPanel: document.querySelector("#loading-session-panel"),
   loginPanel: document.querySelector("#login-panel"),
@@ -1297,6 +1304,7 @@ function enhancePrivateShellLayout() {
     ensureAdminComprobantesSection();
     ensureAdminContingencySection();
     ensureManualChargeSection();
+    ensureCashPaymentSection();
     ensureSecurityDepositSection();
     ensureChargeRentUpdateSuite();
     ensureChargesSectionExperience();
@@ -1854,6 +1862,224 @@ function ensureManualChargeSection() {
     handleManualChargeSubmit,
   );
   renderManualChargeOptions();
+}
+
+function ensureCashPaymentSection() {
+  if (!elements.appShell) {
+    return;
+  }
+
+  const workspace = elements.appShell.querySelector(".workspace");
+  const manualChargeSection = document.querySelector(
+    '.view-section[data-section="cargo-manual"][data-admin-only="true"]',
+  );
+  if (!workspace) {
+    return;
+  }
+
+  let navButton = document.querySelector(
+    '.nav-item[data-nav-target="pago-efectivo"]',
+  );
+  if (!navButton) {
+    const manualChargeNav = document.querySelector(
+      '.nav-item[data-nav-target="cargo-manual"]',
+    );
+    navButton = document.createElement("button");
+    navButton.type = "button";
+    navButton.className = "nav-item";
+    navButton.dataset.navTarget = "pago-efectivo";
+    navButton.dataset.adminOnly = "true";
+    navButton.textContent = "Registrar pago en efectivo";
+    navButton.addEventListener("click", () =>
+      setActiveSection(navButton.dataset.navTarget),
+    );
+    manualChargeNav?.insertAdjacentElement("afterend", navButton);
+    elements.navItems = Array.from(
+      elements.appShell.querySelectorAll(".nav-item"),
+    );
+  }
+
+  let section = document.querySelector(
+    '.view-section[data-section="pago-efectivo"][data-admin-only="true"]',
+  );
+  if (!section) {
+    section = document.createElement("section");
+    section.className = "surface view-section cash-payment-surface";
+    section.dataset.section = "pago-efectivo";
+    section.dataset.adminOnly = "true";
+    section.innerHTML = `
+      <div class="section-head">
+        <div>
+          <p class="section-label">Cobro administrativo</p>
+          <h3>Registrar pago en efectivo</h3>
+          <p class="section-description">Registrá un pago recibido presencialmente. El importe debe coincidir exactamente con la obligación y el recibo se genera automáticamente.</p>
+        </div>
+      </div>
+      <div class="owner-scope-note">
+        <strong>Acción administrativa sensible</strong><br>
+        Solo administradores pueden usar este flujo. No carga comprobantes ni contacta proveedores de pago externos.
+      </div>
+      <form id="cash-payment-form" class="form-card settings-form">
+        <label>
+          Inquilino / unidad
+          <select id="cash-payment-tenant-select" name="tenantId" required></select>
+        </label>
+        <label>
+          Obligación pendiente
+          <select id="cash-payment-charge-select" name="chargeId" required></select>
+        </label>
+        <label>
+          Importe recibido
+          <input id="cash-payment-amount" name="amount" type="number" min="0" step="0.01" required />
+        </label>
+        <label>
+          Fecha efectiva del pago
+          <input id="cash-payment-date" name="effectivePaidAt" type="date" required />
+        </label>
+        <label>
+          Motivo / referencia administrativa (opcional)
+          <textarea id="cash-payment-reason" name="reason" rows="3" placeholder="Ej.: efectivo recibido en oficina"></textarea>
+        </label>
+        <div class="auth-actions">
+          <button id="cash-payment-submit-button" class="primary-action" type="submit">Registrar pago y generar recibo</button>
+        </div>
+      </form>
+    `;
+
+    if (manualChargeSection) {
+      manualChargeSection.insertAdjacentElement("afterend", section);
+    } else {
+      workspace.appendChild(section);
+    }
+  }
+
+  elements.cashPaymentTenantSelect = section.querySelector(
+    "#cash-payment-tenant-select",
+  );
+  elements.cashPaymentChargeSelect = section.querySelector(
+    "#cash-payment-charge-select",
+  );
+  elements.cashPaymentAmount = section.querySelector("#cash-payment-amount");
+  elements.cashPaymentDate = section.querySelector("#cash-payment-date");
+  elements.cashPaymentReason = section.querySelector("#cash-payment-reason");
+  elements.cashPaymentForm = section.querySelector("#cash-payment-form");
+  elements.cashPaymentSubmitButton = section.querySelector(
+    "#cash-payment-submit-button",
+  );
+  elements.cashPaymentTenantSelect?.addEventListener(
+    "change",
+    renderCashPaymentCharges,
+  );
+  elements.cashPaymentChargeSelect?.addEventListener(
+    "change",
+    syncCashPaymentAmount,
+  );
+  elements.cashPaymentForm?.addEventListener("submit", handleCashPaymentSubmit);
+  if (elements.cashPaymentDate && !elements.cashPaymentDate.value) {
+    elements.cashPaymentDate.value = new Date().toISOString().slice(0, 10);
+  }
+  renderCashPaymentOptions();
+}
+
+function getOpenCashPaymentCharges(tenantId) {
+  return state.charges
+    .filter(
+      (charge) =>
+        charge.tenantId === tenantId &&
+        ["pending", "overdue"].includes(String(charge.status || "")),
+    )
+    .sort((left, right) => String(left.period || "").localeCompare(String(right.period || "")));
+}
+
+function renderCashPaymentOptions() {
+  if (!elements.cashPaymentTenantSelect) {
+    return;
+  }
+  elements.cashPaymentTenantSelect.innerHTML = buildAdminTenantUnitOptions();
+  renderCashPaymentCharges();
+}
+
+function renderCashPaymentCharges() {
+  if (!elements.cashPaymentChargeSelect) {
+    return;
+  }
+  const tenantId = elements.cashPaymentTenantSelect?.value;
+  const charges = getOpenCashPaymentCharges(tenantId);
+  elements.cashPaymentChargeSelect.innerHTML = charges.length
+    ? charges
+        .map(
+          (charge) =>
+            `<option value="${charge.id}" data-total="${Number(charge.total || 0)}">${charge.period || "Sin período"} - ${formatCurrency(charge.total || 0)} (${charge.status === "overdue" ? "vencida" : "pendiente"})</option>`,
+        )
+        .join("")
+    : `<option value="">No hay obligaciones pendientes</option>`;
+  syncCashPaymentAmount();
+}
+
+function syncCashPaymentAmount() {
+  const selected = elements.cashPaymentChargeSelect?.selectedOptions?.[0];
+  if (elements.cashPaymentAmount && selected?.dataset.total) {
+    elements.cashPaymentAmount.value = selected.dataset.total;
+  }
+}
+
+async function handleCashPaymentSubmit(event) {
+  event.preventDefault();
+  if (!isAdminRole()) {
+    setMessage("Solo administración puede registrar pagos en efectivo.", "error");
+    return;
+  }
+
+  const tenantId = elements.cashPaymentTenantSelect?.value || "";
+  const chargeId = elements.cashPaymentChargeSelect?.value || "";
+  const amount = Number(elements.cashPaymentAmount?.value || 0);
+  const effectivePaidAt = elements.cashPaymentDate?.value || "";
+  const reason = String(elements.cashPaymentReason?.value || "").trim();
+  if (!tenantId || !chargeId || !amount || !effectivePaidAt) {
+    setMessage("Completá inquilino, obligación, importe y fecha.", "error");
+    return;
+  }
+
+  const selectedCharge = state.charges.find((charge) => charge.id === chargeId);
+  const confirmationMessage = `¿Confirmás registrar ${formatCurrency(amount)} en efectivo para ${selectedCharge?.period || "la obligación seleccionada"}?`;
+  if (!window.confirm(confirmationMessage)) {
+    return;
+  }
+
+  try {
+    elements.cashPaymentSubmitButton?.setAttribute("disabled", "disabled");
+    setMessage("Registrando pago en efectivo y generando recibo...");
+    const result = await callWithClaimsRefreshRetry("registerCashPayment", {
+      tenantId,
+      chargeId,
+      amount,
+      effectivePaidAt,
+      reason,
+      idempotencyKey: `cash-${crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`}`,
+    });
+    await reloadScopedAdminOperation();
+    setMessage(
+      result.data?.receiptStatus === "generated"
+        ? "Pago en efectivo registrado y recibo generado correctamente."
+        : "Pago registrado. El recibo quedó pendiente de recuperación.",
+      result.data?.receiptStatus === "generated" ? "success" : "warning",
+    );
+    elements.cashPaymentForm?.reset();
+    if (elements.cashPaymentDate) {
+      elements.cashPaymentDate.value = new Date().toISOString().slice(0, 10);
+    }
+    renderCashPaymentOptions();
+  } catch (error) {
+    console.error(error);
+    setMessage(
+      error?.code?.includes("failed-precondition")
+        ? "La obligación ya no está disponible o el importe no coincide con el total exigible."
+        : "No se pudo registrar el pago en efectivo.",
+      "error",
+    );
+  } finally {
+    elements.cashPaymentSubmitButton?.removeAttribute("disabled");
+  }
 }
 
 function ensureSecurityDepositSection() {
@@ -6579,8 +6805,10 @@ function updateSummarySectionChrome() {
 
 function renderSummary() {
   const scopedProperties = getScopedProperties();
-  const scopedTenants = getScopedTenants();
-  const scopedCharges = getScopedCharges();
+  const scopedTenants = getScopedTenants().filter((tenant) =>
+    isActiveTenantId(tenant.id),
+  );
+  const scopedCharges = getScopedActiveCharges();
   const scopedPayments = getScopedPayments();
   const scopedRentReceipts = getScopedRentReceipts();
   const summaryPeriod = resolveSummaryPeriod(scopedCharges);
@@ -6765,7 +6993,7 @@ function renderSummaryReports(
   scopedTenants = getScopedTenants(),
 ) {
   const generalSettings = resolveGeneralSettings();
-  const scopedCharges = getScopedCharges();
+  const scopedCharges = getScopedActiveCharges();
   const total = reportCharges.reduce(
     (sum, charge) => sum + Number(charge.total ?? 0),
     0,
@@ -9984,6 +10212,16 @@ function getScopedTenants() {
   return isAdminRole()
     ? state.tenants.filter((tenant) => scopedPropertyIds.has(tenant.propertyId))
     : state.tenants;
+}
+
+// Deactivated or deleted tenants must not show up in the main summary.
+function isActiveTenantId(tenantId) {
+  const tenant = state.tenants.find((item) => item.id === tenantId);
+  return !tenant || !["inactive", "deleted"].includes(String(tenant.status || "active"));
+}
+
+function getScopedActiveCharges() {
+  return getScopedCharges().filter((charge) => isActiveTenantId(charge.tenantId));
 }
 
 function getScopedCharges() {
