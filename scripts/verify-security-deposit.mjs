@@ -1,0 +1,10 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+const source = fs.readFileSync("functions/src/modules/securityDeposits.ts", "utf8");
+assert.match(source, /export const registerSecurityDeposit/);
+assert.match(source, /collection\("securityDeposits"\)/);
+assert.match(source, /collection\("securityDepositIdempotency"\)/);
+assert.match(source, /RECIBO DE DEPÓSITO DE GARANTÍA/);
+assert.doesNotMatch(source, /chargeId/);
+assert.match(source, /assertOwnerScopeAccess/);
+console.log("security deposit invariants: ok");
