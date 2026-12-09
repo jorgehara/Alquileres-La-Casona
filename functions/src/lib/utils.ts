@@ -8,7 +8,7 @@ export function monthPeriod(date = new Date(), offsetMonths = 0): string {
 }
 
 export function rentalPeriod(date = new Date()): string {
-  return monthPeriod(date, -1);
+  return monthPeriod(date, 0);
 }
 
 export function collectionPeriod(date = new Date()): string {
