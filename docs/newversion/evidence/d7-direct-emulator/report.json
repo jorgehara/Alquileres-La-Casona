@@ -1,0 +1,64 @@
+{
+  "generatedAt": "2026-12-09T21:33:58.601Z",
+  "projectId": "demo-alquileres-la-casona",
+  "emulatorHosts": {
+    "functionHost": "127.0.0.1:5001",
+    "authHost": "127.0.0.1:9099",
+    "storageHost": "127.0.0.1:9199",
+    "firestoreHost": "127.0.0.1:8080"
+  },
+  "syntheticFixturesOnly": true,
+  "productionCredentialsUsed": false,
+  "checks": [
+    {
+      "name": "synthetic auth/owner/property/tenant/contract/charge seed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "security deposit PDF retrieved: security-deposit-receipts/d7-tenant/securityDeposit_D0tSpN1WxwLmpUw8ts94.pdf",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "security deposit PDF retrieved: security-deposit-receipts/d7-tenant/securityDeposit_uBEJTQa49dKUNdK7J7qR.pdf",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "RF-01 independent deposit, idempotency, concurrency, receipt and unchanged rent",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "cash registration generates receipt with sendEmail=false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "RF-04 cash approval, idempotency, receipt PDF, rent amount unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "transfer then cash is rejected",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "contingency then cash is rejected",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "simulated Mercado Pago then cash is rejected",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "cash then simulated Mercado Pago leaves charge paid",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

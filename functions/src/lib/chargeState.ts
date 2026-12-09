@@ -32,13 +32,17 @@ export type DerivedChargeState = {
 export function canGenerateChargeForPeriod(
   contractStartDate: unknown,
   period: string,
+  contractEndDate?: unknown,
 ) {
   const contractStartPeriod = resolveContractStartPeriod(contractStartDate);
-  if (!contractStartPeriod) {
-    return true;
+  const contractEndPeriod = resolveContractStartPeriod(contractEndDate);
+  if (contractStartPeriod && period < contractStartPeriod) {
+    return false;
   }
-
-  return period >= contractStartPeriod;
+  if (contractEndPeriod && period > contractEndPeriod) {
+    return false;
+  }
+  return true;
 }
 
 export function resolveContractStartPeriod(contractStartDate: unknown) {

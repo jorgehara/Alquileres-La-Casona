@@ -1,0 +1,43 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><title>La Casona — D8 Local Acceptance</title><style>body{font-family:Arial;max-width:1100px;margin:32px auto;color:#17251d;line-height:1.45}pre{background:#f3f6f3;padding:14px;white-space:pre-wrap}.pass{color:#176b3a}.warn{color:#995800}</style></head><body><h1>Alquileres La Casona — D8 Final Local Acceptance</h1><p>Worktree aislado <code>Alquileres-La-Casona-rf04</code>. HEAD final probado y comprometido localmente: <code>93b00b3</code> (base funcional <code>17ceb84</code>). Proyecto demo <code>demo-alquileres-la-casona</code>, fixtures sintéticos, sin producción.</p><h2>Veredicto local</h2><p class="pass"><strong>RF-01, RF-02 y RF-04 aceptados localmente con evidencia funcional.</strong> RF-03 queda preparado para intervención autorizada, pero no resuelto en producción por falta de confirmaciones del cliente.</p><h2>Matriz de requerimientos</h2><table border="1" cellpadding="6" cellspacing="0"><tr><th>RF</th><th>Resultado</th><th>Evidencia</th></tr><tr><td>RF-01</td><td>PASS</td><td>10/10 D7 directo; depósitos independientes, autorización, idempotencia, concurrencia, recibos PDF y cargo mensual intacto.</td></tr><tr><td>RF-02</td><td>PASS local</td><td><code>docs/newversion/evidence/d8-rf02-generator.json</code>: diciembre 2026, enero 2027, límites contractuales, repetición, 3 llamadas concurrentes e histórico atrasado.</td></tr><tr><td>RF-03</td><td>PREPARADO / NO PRODUCTIVO</td><td><code>docs/newversion/evidence/d8-transition-dry-run.json</code>; no escrituras, no scheduler, confirmaciones pendientes.</td></tr><tr><td>RF-04</td><td>PASS</td><td>10/10 D7 directo; efectivo, idempotencia, recibo, recuperación y rechazo de métodos incompatibles.</td></tr></table><h2>Pruebas ejecutadas</h2><pre class="pass">PASS — firebase emulators:exec ... node scripts/verify-d7-direct-emulator.mjs — 10/10
+PASS — firebase emulators:exec ... node scripts/verify-rf02-generator-emulator.mjs — 3 escenarios / 3 PASS
+PASS — Playwright directo — login, UI depósito/efectivo, screenshots, HAR, 0 errores de consola
+PASS — node scripts/verify-current-month-period.mjs
+PASS — npm run build:functions
+PASS — npm run lint:functions</pre><h2>PDF y evidencia visual</h2><ul><li><code>docs/newversion/evidence/recibo-alquiler-efectivo-demo.pdf</code> — SHA-256 <code>6b108d22b7ecd8c1b9b8b7e2ed1cec931fd27af6b5cd308e5dfabb5708971781</code>.</li><li><code>docs/newversion/evidence/recibo-deposito-garantia-demo-1.pdf</code> — SHA-256 <code>326e276aa03fe26e6f8bd8de14b24008c699cea4bbeddb4cfba63d3a2a3b8cb5</code>.</li><li><code>docs/newversion/evidence/recibo-deposito-garantia-demo-2.pdf</code> — SHA-256 <code>1e3e0a81be18c0813b32563cc474fadcdf1ea28fec0cb6d3f3795dc86e1bc522</code>.</li><li>Capturas: <code>d7-login.png</code>, <code>d7-admin-after-login.png</code>. HAR: <code>d7-browser.har</code>; contiene solo emulador local y debe mantenerse fuera de cualquier entrega pública si no se sanitiza.</li></ul><p>Los PDFs fueron validados como bytes <code>%PDF</code>; los recibos de depósito provienen de dos operaciones sintéticas distintas. RF-04 usa <code>sendEmail:false</code> para generación local; no se enviaron correos reales.</p><h2>RF-02 y transición diciembre/enero</h2><p>Se agregó un seam de fecha restringido al emulador y una clave determinística <code>tenantId_period</code> para evitar duplicados concurrentes. La elegibilidad considera inicio y fin contractual por período. La matriz confirmó que el contrato terminado el 31/12/2026 no genera enero 2027; el contrato iniciado el 01/01/2027 sí genera enero. Las obligaciones históricas conservan período y vencimiento.</p><p>El dry-run de transición es un plan sintético sin escritura: preserva septiembre/octubre, detecta noviembre como pendiente de confirmación, no infiere diciembre y no crea enero sin confirmar renovación.</p><h2>Ficha Departamento 1</h2><pre>Estado conocido:
+- Septiembre: posible registro de prueba por $100.000; no tocar.
+- Octubre: pagado por $376.800; no tocar.
+- Noviembre: pendiente por $376.715,20; no registrar sin confirmación.
+- Diciembre: sin obligación; no crear automáticamente.
+- Contrato: vence 31/12/2026.
+
+Operación candidata: confirmar la transferencia recibida, luego resolver el estado de noviembre/diciembre según fecha, importe, referencia y período confirmado. Solo después de una verificación de duplicados se podrá registrar la operación correspondiente. Enero requiere confirmación de renovación.
+
+Confirmaciones requeridas:
+1. Fecha, importe y mes de la transferencia recibida.
+2. Si diciembre fue abonado o sigue pendiente.
+3. Si la nueva modalidad comienza en diciembre o enero.
+4. Si se renueva el contrato al 31 de diciembre.</pre><h2>Mensaje comercial listo para enviar</h2><p>Hola, querido. Ya están desarrolladas las modificaciones para registrar depósitos de garantía, registrar pagos en efectivo con sus recibos y corregir el alquiler al mes en curso. Estoy terminando las últimas pruebas antes de actualizar el sistema. Para resolver Departamento 1 necesito confirmar la fecha, importe y mes de la transferencia; si diciembre fue abonado; si la nueva modalidad comienza en diciembre o enero; y si se renueva el contrato que vence el 31 de diciembre. Con eso ordenamos los períodos y evitamos duplicaciones. También queda pendiente arreglar los honorarios del trabajo anterior y de esta actualización.</p><h2>Plan de entrega — no ejecutado</h2><ol><li>Verificar paridad productiva y versión de Functions/Hosting.</li><li>Realizar respaldo/exportación y comprobar restauración.</li><li>Remediar SEC-001 y validar secretos por canal seguro; misión separada.</li><li>Definir política <code>financialSync</code> y aprobación del propietario.</li><li>Confirmar fecha de corte RF-02 y conciliar RF-03.</li><li>Desplegar Functions y Hosting en orden controlado, solo con autorización.</li><li>Ejecutar smoke tests post-deploy: login, generación mensual, depósito, efectivo, recibos y verificación.</li><li>Rollback: restaurar versión anterior de Functions/Hosting, congelar nuevas escrituras y verificar integridad de cargos/pagos.</li></ol><h2>Bloqueantes</h2><p class="warn">SEC-001, política financialSync, confirmaciones de Departamento 1, fecha de corte, autorización de despliegue y respaldo productivo. Producción no fue modificada; no hubo push ni deploy.</p><pre>MISSION: LA_CASONA_D8_FINAL_LOCAL_ACCEPTANCE
+HEAD_TESTED: 93b00b3
+RF01: BACKEND_E2E PASS; ADMIN_UI_SUBMISSION PASS previo; PDF_CONTENT_VERIFIED PASS; RENT_CHARGES_UNAFFECTED PASS; LOCAL_ACCEPTANCE PASS
+RF02: GENERATOR_INTEGRATION PASS; CONTRACT_BOUNDARY_TESTS PASS; CONCURRENT_GENERATION PASS; CUTOVER_DRY_RUN PASS_NO_WRITE; LOCAL_ACCEPTANCE PASS
+RF03: RECONCILIATION_PLAN_READY PASS; CLIENT_CONFIRMATIONS_PENDING YES; PRODUCTION_RESOLVED NO
+RF04: BACKEND_E2E PASS; ADMIN_UI_SUBMISSION PASS previo; PDF_CONTENT_VERIFIED PASS; RECEIPT_RECOVERY PASS; LOCAL_ACCEPTANCE PASS
+TESTS_EXECUTED: D7 direct, RF02 emulator matrix, Playwright direct, period helper, build, lint
+TESTS_PASSED: all listed checks
+TESTS_FAILED: none in final D8 runs
+TESTS_NOT_RUN: real production parity, production deploy, real email/payment, client confirmations
+VISUAL_EVIDENCE: d7-login.png; d7-admin-after-login.png; d7-browser.har
+PDF_EVIDENCE: 3 synthetic PDFs with SHA-256 above
+EVIDENCE_BUNDLE: docs/newversion/evidence/; HAR requires sanitization before external sharing
+REQUIREMENTS_ACCEPTED_LOCAL: RF01; RF02; RF04; RF03 prepared only
+REQUIREMENTS_DEPLOYED: 0
+SEC001_STATUS: BLOCKING
+FINANCIAL_SYNC_POLICY: PENDING_OWNER_CONFIRMATION
+PRODUCTION_CUTOVER_STATUS: NOT_SELECTED
+CLIENT_CONFIRMATIONS_REQUIRED: DEPARTMENT_1_AND_DECEMBER_JANUARY_TRANSITION
+DEPLOYMENT_PLAN_READY: YES_NOT_EXECUTED
+ORIGINAL_WORKTREE_PRESERVED: YES
+PRODUCTION_MODIFIED: NO
+PUSH_EXECUTED: NO
+DEPLOYMENT_EXECUTED: NO
+NEXT_ACTION: obtener confirmaciones del cliente; luego decidir conciliación RF-03 y fecha de corte.</pre></body></html>

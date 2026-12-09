@@ -51,9 +51,25 @@ const DEFAULT_GENERAL_SETTINGS: GeneralSettings = {
   autoNotifyOverdue: true,
 };
 
+function resolveGenerationDate() {
+  const configured = String(process.env.LA_CASONA_TEST_NOW ?? "").trim();
+  if (process.env.FUNCTIONS_EMULATOR === "true" && configured) {
+    const date = new Date(configured);
+    if (!Number.isNaN(date.getTime())) return date;
+  }
+  return new Date();
+}
+
 export const generateMonthlyCharges = onCall(async (request) => {
   await requireRole(request, ["admin", "superadmin"]);
-  return createMonthlyCharges(request.auth?.uid ?? "system");
+  const requestedDate =
+    process.env.FUNCTIONS_EMULATOR === "true"
+      ? String(request.data?.asOfDate ?? "").trim()
+      : "";
+  return createMonthlyCharges(
+    request.auth?.uid ?? "system",
+    requestedDate || undefined,
+  );
 });
 
 export const ensureTenantCurrentCharge = onCall(async (request) => {
@@ -206,9 +222,9 @@ export async function ensureCurrentChargeForTenant(
   tenantId: string,
   actorUserId: string,
 ) {
-  const billedPeriod = rentalPeriod();
-  const latestAvailablePeriod = collectionPeriod();
-  const generationDate = new Date();
+  const generationDate = resolveGenerationDate();
+  const billedPeriod = rentalPeriod(generationDate);
+  const latestAvailablePeriod = collectionPeriod(generationDate);
   const generatedAt = generationDate.toISOString();
   const billedPeriodCharges = await db
     .collection("charges")
@@ -260,12 +276,18 @@ export async function ensureCurrentChargeForTenant(
     return { ok: true, created: false, period };
   }
 
-  if (!canGenerateChargeForPeriod(data.contractStartDate, period)) {
+  if (
+    !canGenerateChargeForPeriod(
+      data.contractStartDate,
+      period,
+      data.contractEndDate,
+    )
+  ) {
     return {
       ok: true,
       created: false,
       period,
-      skippedReason: "pre_contract_period",
+      skippedReason: "outside_contract_period",
     };
   }
 
@@ -334,10 +356,18 @@ export async function ensureCurrentChargeForTenant(
   return { ok: true, created: true, period };
 }
 
-async function createMonthlyCharges(actorUserId: string) {
-  const period = rentalPeriod();
-  const duePeriod = collectionPeriod();
-  const generationDate = new Date();
+async function createMonthlyCharges(
+  actorUserId: string,
+  requestedDate?: string,
+) {
+  const generationDate = requestedDate
+    ? new Date(requestedDate)
+    : resolveGenerationDate();
+  if (Number.isNaN(generationDate.getTime())) {
+    throw new HttpsError("invalid-argument", "asOfDate inválida.");
+  }
+  const period = rentalPeriod(generationDate);
+  const duePeriod = collectionPeriod(generationDate);
   const generatedAt = generationDate.toISOString();
   const settings = await getGeneralSettings();
   const tenantsSnapshot = await db
@@ -372,7 +402,13 @@ async function createMonthlyCharges(actorUserId: string) {
     }
 
     const data = tenantDoc.data();
-    if (!canGenerateChargeForPeriod(data.contractStartDate, period)) {
+    if (
+      !canGenerateChargeForPeriod(
+        data.contractStartDate,
+        period,
+        data.contractEndDate,
+      )
+    ) {
       continue;
     }
 
@@ -423,8 +459,21 @@ async function createMonthlyCharges(actorUserId: string) {
       generatedBy: actorUserId,
     };
 
-    const chargeRef = db.collection("charges").doc();
-    await chargeRef.set(charge);
+    const chargeRef = db
+      .collection("charges")
+      .doc(`${tenantDoc.id}_${period}`);
+    let createdByThisCall = true;
+    try {
+      await chargeRef.create(charge);
+    } catch (error) {
+      if (Number((error as { code?: unknown })?.code) !== 6) {
+        throw error;
+      }
+      createdByThisCall = false;
+    }
+    if (!createdByThisCall) {
+      continue;
+    }
 
     if (settings.autoNotifyNewCharge && subtotal > 0) {
       const notification = await sendTenantNotification({
@@ -448,7 +497,7 @@ async function createMonthlyCharges(actorUserId: string) {
     created += 1;
   }
 
-  const syncResult = await reconcileOpenCharges(actorUserId);
+  const syncResult = await reconcileOpenCharges(actorUserId, generationDate);
   return { ok: true, created, synced: syncResult.updated };
 }
 
@@ -605,7 +654,7 @@ function resolveInitialDueDate(nominalDueDate: string, generationDate: Date) {
   return formatDateOnly(nextMonthDueDay);
 }
 
-async function reconcileOpenCharges(actorUserId: string) {
+async function reconcileOpenCharges(actorUserId: string, asOfDate = resolveGenerationDate()) {
   const settings = await getGeneralSettings();
   const [snapshot, tenantsSnapshot] = await Promise.all([
     db.collection("charges").get(),
@@ -617,7 +666,7 @@ async function reconcileOpenCharges(actorUserId: string) {
       tenantDoc.data() ?? {},
     ]),
   );
-  const today = startOfDay(new Date());
+  const today = startOfDay(asOfDate);
   let updated = 0;
 
   for (const chargeDoc of snapshot.docs) {
@@ -651,16 +700,17 @@ async function reconcileOpenCharges(actorUserId: string) {
         : 0;
 
     const tenantData = tenantsById.get(String(charge.tenantId ?? "")) ?? {};
-    const isPreContractPeriod = !canGenerateChargeForPeriod(
+    const isOutsideContractPeriod = !canGenerateChargeForPeriod(
       tenantData.contractStartDate,
       String(charge.period ?? ""),
+      tenantData.contractEndDate,
     );
     const effectiveRate = Number(
       charge.lateFeeDailyRate ??
         settings.lateFeeDailyRate ??
         DEFAULT_GENERAL_SETTINGS.lateFeeDailyRate,
     );
-    const normalizedOverdueDays = isPreContractPeriod ? 0 : overdueDays;
+    const normalizedOverdueDays = isOutsideContractPeriod ? 0 : overdueDays;
     const lateFeeAmount =
       normalizedOverdueDays > 0
         ? roundCurrency(subtotal * effectiveRate * normalizedOverdueDays)
@@ -703,7 +753,7 @@ async function reconcileOpenCharges(actorUserId: string) {
     );
 
     if (
-      !isPreContractPeriod &&
+      !isOutsideContractPeriod &&
       settings.autoNotifyOverdue &&
       normalizedOverdueDays > 0 &&
       !charge.overdueNotificationSentAt

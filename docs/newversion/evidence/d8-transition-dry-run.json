@@ -1,0 +1,20 @@
+{
+  "mission": "LA_CASONA_D8_FINAL_LOCAL_ACCEPTANCE",
+  "syntheticOnly": true,
+  "writesPerformed": false,
+  "schedulerExecuted": false,
+  "knownState": {
+    "september": {"status": "possible_test_record", "amount": 100000},
+    "october": {"status": "paid", "amount": 376800},
+    "november": {"status": "pending", "amount": 376715.2},
+    "december": {"status": "missing"},
+    "contractEnd": "2026-12-31"
+  },
+  "candidateOperations": [
+    {"operation": "confirm_transfer", "period": "2026-11", "requires": ["effective date", "amount", "bank reference", "client confirmation"]},
+    {"operation": "resolve_december_status", "period": "2026-12", "requires": ["whether December was paid", "payment evidence"]},
+    {"operation": "generate_december_if_missing", "period": "2026-12", "guard": "only after confirmation and duplicate check"},
+    {"operation": "evaluate_january_renewal", "period": "2027-01", "guard": "only if contract renewal is confirmed"}
+  ],
+  "duplicateGuards": ["tenantId+period uniqueness", "preserve September and October", "never register November without confirmation", "never infer December payment", "do not create January without renewal confirmation"]
+}

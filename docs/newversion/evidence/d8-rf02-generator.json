@@ -1,0 +1,23 @@
+{
+  "generatedAt": "2026-12-09T21:18:15.862Z",
+  "projectId": "demo-alquileres-la-casona",
+  "syntheticFixturesOnly": true,
+  "results": [
+    {
+      "name": "2026-12 generation, boundary, repeat, concurrency",
+      "ok": true,
+      "concurrent": 3,
+      "count": 2
+    },
+    {
+      "name": "2027-01 generation, boundary, repeat, concurrency",
+      "ok": true,
+      "concurrent": 3,
+      "count": 2
+    },
+    {
+      "name": "historical late period preserved",
+      "ok": true
+    }
+  ]
+}

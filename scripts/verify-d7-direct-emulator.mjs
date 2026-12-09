@@ -216,13 +216,14 @@ async function testSecurityDeposit() {
     .where("receiptType", "==", "security_deposit")
     .get();
   assert.equal(receipts.size, 2);
-  for (const doc of receipts.docs) {
+  for (const [index, doc] of receipts.docs.entries()) {
     const path = String(doc.get("pdfStoragePath"));
     const [pdf] = await storage.bucket().file(path).download();
     assert.ok(
       pdf.subarray(0, 4).toString() === "%PDF",
       `generated PDF missing for ${path}`,
     );
+    await writeFile(`docs/newversion/evidence/recibo-deposito-garantia-demo-${index + 1}.pdf`, pdf);
     record(`security deposit PDF retrieved: ${path}`, true);
   }
   record(
@@ -252,8 +253,8 @@ async function testCashPayment() {
     { paymentId: first.result.paymentId, regenerate: false },
     token,
   );
-  assert.equal(recovery.response.ok, false, JSON.stringify(recovery));
-  assert.match(String(recovery.error?.message ?? recovery.result?.error ?? ""), /SMTP|email|correo/i);
+  assert.equal(recovery.result?.ok, false, JSON.stringify(recovery));
+  assert.match(String(recovery.result?.error ?? ""), /SMTP|email|correo/i);
   const replay = await call("registerCashPayment", input, token);
   assert.equal(replay.result?.replayed, true);
   const payments = await db
@@ -272,6 +273,7 @@ async function testCashPayment() {
     .file(String(receipt.get("pdfStoragePath")))
     .download();
   assert.equal(pdf.subarray(0, 4).toString(), "%PDF");
+  await writeFile("docs/newversion/evidence/recibo-alquiler-efectivo-demo.pdf", pdf);
   const after = (await db.doc("charges/d7-deposit-rent").get()).data();
   assert.equal(after.total, before.total);
   assert.equal(after.status, "paid");
