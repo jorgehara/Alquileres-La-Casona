@@ -1305,6 +1305,7 @@ function enhancePrivateShellLayout() {
     ensureAdminContingencySection();
     ensureManualChargeSection();
     ensureCashPaymentSection();
+    ensureSecurityDepositSection();
     ensureChargeRentUpdateSuite();
     ensureChargesSectionExperience();
     ensureAdminUserScopeControls();
@@ -1980,6 +1981,165 @@ function ensureCashPaymentSection() {
   renderCashPaymentOptions();
 }
 
+function ensureSecurityDepositSection() {
+  if (!elements.appShell) {
+    return;
+  }
+
+  const workspace = elements.appShell.querySelector(".workspace");
+  const cashSection = document.querySelector(
+    '.view-section[data-section="pago-efectivo"][data-admin-only="true"]',
+  );
+  if (!workspace) {
+    return;
+  }
+
+  let navButton = document.querySelector(
+    '.nav-item[data-nav-target="deposito-garantia"]',
+  );
+  if (!navButton) {
+    navButton = document.createElement("button");
+    navButton.type = "button";
+    navButton.className = "nav-item";
+    navButton.dataset.navTarget = "deposito-garantia";
+    navButton.dataset.adminOnly = "true";
+    navButton.textContent = "Registrar depósito de garantía";
+    navButton.addEventListener("click", () =>
+      setActiveSection(navButton.dataset.navTarget),
+    );
+    document
+      .querySelector('.nav-item[data-nav-target="pago-efectivo"]')
+      ?.insertAdjacentElement("afterend", navButton);
+    elements.navItems = Array.from(
+      elements.appShell.querySelectorAll(".nav-item"),
+    );
+  }
+
+  let section = document.querySelector(
+    '.view-section[data-section="deposito-garantia"][data-admin-only="true"]',
+  );
+  if (!section) {
+    section = document.createElement("section");
+    section.className = "surface view-section security-deposit-surface";
+    section.dataset.section = "deposito-garantia";
+    section.dataset.adminOnly = "true";
+    section.innerHTML = `
+      <div class="section-head">
+        <div>
+          <p class="section-label">Cobro administrativo</p>
+          <h3>Registrar depósito de garantía</h3>
+          <p class="section-description">Registrá el depósito independiente del alquiler y emití su recibo.</p>
+        </div>
+      </div>
+      <div class="owner-scope-note"><strong>Acción administrativa sensible</strong><br>Solo se muestran inquilinos y unidades dentro de tu alcance.</div>
+      <form id="security-deposit-form" class="form-card settings-form">
+        <label>Inquilino / unidad<select id="security-deposit-tenant-select" name="tenantId" required></select></label>
+        <label>Importe<input name="amount" type="number" min="0.01" step="0.01" required /></label>
+        <label>Medio de pago<select name="paymentMethod" required><option value="transferencia">Transferencia</option><option value="efectivo">Efectivo</option><option value="otro">Otro</option></select></label>
+        <label>Fecha efectiva<input name="effectiveDate" type="date" required /></label>
+        <label>Nota (opcional)<textarea name="note" rows="3" placeholder="Referencia o aclaración del depósito"></textarea></label>
+        <div class="auth-actions"><button class="primary-action" type="submit">Registrar y generar recibo</button></div>
+      </form>
+      <div id="security-deposit-result" class="panel-meta" aria-live="polite"></div>
+    `;
+    if (cashSection) {
+      cashSection.insertAdjacentElement("afterend", section);
+    } else {
+      workspace.appendChild(section);
+    }
+  }
+
+  const form = section.querySelector("#security-deposit-form");
+  if (form?.dataset.bound !== "true") {
+    form.dataset.bound = "true";
+    form.addEventListener("submit", handleSecurityDepositSubmit);
+  }
+  const tenantSelect = section.querySelector("#security-deposit-tenant-select");
+  tenantSelect.innerHTML = buildAdminTenantUnitOptions();
+  const dateInput = section.querySelector('[name="effectiveDate"]');
+  if (dateInput && !dateInput.value) {
+    dateInput.value = new Date().toISOString().slice(0, 10);
+  }
+}
+
+async function handleSecurityDepositSubmit(event) {
+  event.preventDefault();
+  if (!isAdminRole()) {
+    setMessage(
+      "Solo administración puede registrar depósitos de garantía.",
+      "error",
+    );
+    return;
+  }
+  const form = event.currentTarget;
+  const formData = new FormData(form);
+  const tenantId = String(formData.get("tenantId") || "");
+  const tenant = getScopedTenants().find((item) => item.id === tenantId);
+  const property = state.properties.find(
+    (item) => item.id === tenant?.propertyId,
+  );
+  const amount = Number(formData.get("amount") || 0);
+  const effectiveDate = String(formData.get("effectiveDate") || "");
+  if (!tenant || !property || !amount || !effectiveDate) {
+    setMessage("Completá inquilino, importe y fecha efectiva.", "error");
+    return;
+  }
+  if (
+    !window.confirm(
+      `¿Confirmás registrar ${formatCurrency(amount)} como depósito de garantía para ${tenant.fullName || "el inquilino seleccionado"}?`,
+    )
+  ) {
+    return;
+  }
+  const submitButton = form.querySelector("button[type='submit']");
+  const resultPanel = document.querySelector("#security-deposit-result");
+  try {
+    submitButton?.setAttribute("disabled", "disabled");
+    setMessage("Registrando depósito y generando recibo...");
+    const result = await callWithClaimsRefreshRetry("registerSecurityDeposit", {
+      tenantId,
+      propertyId: property.id,
+      amount,
+      paymentMethod: String(formData.get("paymentMethod") || ""),
+      effectiveDate,
+      note: String(formData.get("note") || "").trim(),
+      idempotencyKey: `deposit-${crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`}`,
+    });
+    const data = result.data || {};
+    resultPanel.replaceChildren();
+    if (data.pdfUrl) {
+      const status = document.createElement("strong");
+      status.textContent = "Depósito registrado correctamente. ";
+      const download = document.createElement("a");
+      download.className = "ghost-action small-button";
+      download.href = data.pdfUrl;
+      download.target = "_blank";
+      download.rel = "noopener";
+      download.textContent = "Descargar recibo";
+      resultPanel.append(status, download);
+    } else {
+      resultPanel.textContent =
+        "Depósito registrado. El recibo quedó pendiente de recuperación.";
+    }
+    form.reset();
+    form.querySelector('[name="effectiveDate"]').value = new Date()
+      .toISOString()
+      .slice(0, 10);
+    setMessage(
+      data.receiptStatus === "generated"
+        ? "Depósito registrado y recibo generado correctamente."
+        : "Depósito registrado; el recibo quedó pendiente.",
+      data.receiptStatus === "generated" ? "success" : "warning",
+    );
+    await reloadScopedAdminOperation();
+  } catch (error) {
+    console.error(error);
+    setMessage("No se pudo registrar el depósito de garantía.", "error");
+  } finally {
+    submitButton?.removeAttribute("disabled");
+  }
+}
+
 function getOpenCashPaymentCharges(tenantId) {
   return state.charges
     .filter(
@@ -1987,7 +2147,9 @@ function getOpenCashPaymentCharges(tenantId) {
         charge.tenantId === tenantId &&
         ["pending", "overdue"].includes(String(charge.status || "")),
     )
-    .sort((left, right) => String(left.period || "").localeCompare(String(right.period || "")));
+    .sort((left, right) =>
+      String(left.period || "").localeCompare(String(right.period || "")),
+    );
 }
 
 function renderCashPaymentOptions() {
@@ -2025,7 +2187,10 @@ function syncCashPaymentAmount() {
 async function handleCashPaymentSubmit(event) {
   event.preventDefault();
   if (!isAdminRole()) {
-    setMessage("Solo administración puede registrar pagos en efectivo.", "error");
+    setMessage(
+      "Solo administración puede registrar pagos en efectivo.",
+      "error",
+    );
     return;
   }
 
@@ -6230,11 +6395,19 @@ async function handleMercadoPagoAction(event) {
   const invalidateButton = event.target.closest("[data-invalidate-debt-links]");
   if (invalidateButton) {
     if (!isAdminRole()) return;
-    if (!window.confirm("¿Invalidar los links pendientes de esta inquilina?")) return;
+    if (!window.confirm("¿Invalidar los links pendientes de esta inquilina?"))
+      return;
     try {
-      const invalidate = httpsCallable(functions, "invalidateMercadoPagoDebtCheckouts");
-      const result = await invalidate({ tenantId: invalidateButton.dataset.invalidateDebtLinks });
-      setMessage(`Se invalidaron ${result.data?.invalidated ?? 0} link(s) anteriores.`);
+      const invalidate = httpsCallable(
+        functions,
+        "invalidateMercadoPagoDebtCheckouts",
+      );
+      const result = await invalidate({
+        tenantId: invalidateButton.dataset.invalidateDebtLinks,
+      });
+      setMessage(
+        `Se invalidaron ${result.data?.invalidated ?? 0} link(s) anteriores.`,
+      );
     } catch (error) {
       console.error(error);
       setMessage("No se pudieron invalidar los links anteriores.", "error");
@@ -6246,15 +6419,23 @@ async function handleMercadoPagoAction(event) {
     if (!isAdminRole()) return;
     try {
       setMessage("Generando link de Mercado Pago por la deuda total...");
-      const createCheckout = httpsCallable(functions, "createMercadoPagoDebtCheckout");
-      const result = await createCheckout({ tenantId: debtButton.dataset.createDebtLink });
+      const createCheckout = httpsCallable(
+        functions,
+        "createMercadoPagoDebtCheckout",
+      );
+      const result = await createCheckout({
+        tenantId: debtButton.dataset.createDebtLink,
+      });
       const checkoutUrl = result.data?.checkoutUrl;
       if (!checkoutUrl) throw new Error("No se recibió la URL de pago.");
       await navigator.clipboard.writeText(checkoutUrl);
       setMessage("Link de Mercado Pago generado y copiado al portapapeles.");
     } catch (error) {
       console.error(error);
-      setMessage(error?.message || "No se pudo generar el link de Mercado Pago.", "error");
+      setMessage(
+        error?.message || "No se pudo generar el link de Mercado Pago.",
+        "error",
+      );
     }
     return;
   }
@@ -7584,10 +7765,16 @@ function renderCharges() {
             charge.id,
           );
           const cardId = `charge-card-${charge.id}`;
-          const tenantOpenCharges = scopedCharges.filter((item) => item.tenantId === charge.tenantId && !["paid", "cancelled"].includes(String(item.status ?? "")));
-          const debtLinkButton = tenantOpenCharges[0]?.id === charge.id && tenantOpenCharges.length > 1
-            ? `<div class="button-row"><button class="primary-action small-button" type="button" data-create-debt-link="${charge.tenantId}">Generar link por deuda total (${tenantOpenCharges.length} meses)</button><button class="ghost-action small-button" type="button" data-invalidate-debt-links="${charge.tenantId}">Invalidar links anteriores</button></div>`
-            : "";
+          const tenantOpenCharges = scopedCharges.filter(
+            (item) =>
+              item.tenantId === charge.tenantId &&
+              !["paid", "cancelled"].includes(String(item.status ?? "")),
+          );
+          const debtLinkButton =
+            tenantOpenCharges[0]?.id === charge.id &&
+            tenantOpenCharges.length > 1
+              ? `<div class="button-row"><button class="primary-action small-button" type="button" data-create-debt-link="${charge.tenantId}">Generar link por deuda total (${tenantOpenCharges.length} meses)</button><button class="ghost-action small-button" type="button" data-invalidate-debt-links="${charge.tenantId}">Invalidar links anteriores</button></div>`
+              : "";
 
           return `
             <article class="entity-card charge-card charge-card-collapsible">
