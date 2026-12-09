@@ -162,22 +162,52 @@ export const submitContingencyTransferPayment = onCall(async (request) => {
   const approvedAt = nowIso();
   const paidAt = paidAtDate.toISOString();
 
-  const paymentRef = await db.collection("payments").add({
-    tenantId: data.tenantId,
-    chargeId: data.chargeId,
-    method: "transfer",
-    amountReported: amountConfirmed,
-    amountConfirmed,
-    status: "approved",
-    approvedAt,
-    approvedBy: actorUid,
-    createdAt: approvedAt,
-    createdBy: actorUid,
-    reportedPaidAt: paidAt,
-    validationStatus: "admin_contingency_override",
-    validationMessage: "Pago aprobado por administración en modo contingencia.",
-    contingencyMode: true,
-    contingencyReason,
+  const chargeRef = db.collection("charges").doc(data.chargeId);
+  const paymentRef = await db.runTransaction(async (transaction) => {
+    const currentCharge = await transaction.get(chargeRef);
+    if (!currentCharge.exists) {
+      throw new HttpsError("not-found", "No existe el cobro indicado.");
+    }
+    const currentChargeData = currentCharge.data() ?? {};
+    if (String(currentChargeData.status ?? "") === "paid") {
+      throw new HttpsError(
+        "failed-precondition",
+        "La obligación ya fue pagada.",
+      );
+    }
+
+    const newPaymentRef = db.collection("payments").doc();
+    transaction.create(newPaymentRef, {
+      tenantId: data.tenantId,
+      chargeId: data.chargeId,
+      method: "transfer",
+      amountReported: amountConfirmed,
+      amountConfirmed,
+      status: "approved",
+      approvedAt,
+      approvedBy: actorUid,
+      createdAt: approvedAt,
+      createdBy: actorUid,
+      reportedPaidAt: paidAt,
+      validationStatus: "admin_contingency_override",
+      validationMessage: "Pago aprobado por administración en modo contingencia.",
+      contingencyMode: true,
+      contingencyReason,
+    });
+    transaction.update(chargeRef, {
+      status: "paid",
+      paidAt,
+      reportedPaidAt: paidAt,
+      total: amountConfirmed,
+      amountConfirmed,
+      overdueDays: 0,
+      lateFeeAmount: 0,
+      contingencyMode: true,
+      contingencyPaymentId: newPaymentRef.id,
+      contingencyReason,
+      updatedAt: approvedAt,
+    });
+    return newPaymentRef;
   });
 
   await Promise.all(
@@ -197,23 +227,6 @@ export const submitContingencyTransferPayment = onCall(async (request) => {
         { merge: true },
       ),
     ),
-  );
-
-  await chargeDoc.ref.set(
-    {
-      status: "paid",
-      paidAt,
-      reportedPaidAt: paidAt,
-      total: amountConfirmed,
-      amountConfirmed,
-      overdueDays: 0,
-      lateFeeAmount: 0,
-      contingencyMode: true,
-      contingencyPaymentId: paymentRef.id,
-      contingencyReason,
-      updatedAt: approvedAt,
-    },
-    { merge: true },
   );
 
   // A contingency approval closes the selected historical charge. Ensure the
@@ -259,52 +272,57 @@ export const approveTransferPayment = onCall(async (request) => {
     );
   }
 
-  const chargeDoc = await db.collection("charges").doc(data.chargeId).get();
-  if (!chargeDoc.exists) {
+  const chargeRef = db.collection("charges").doc(data.chargeId);
+  const paymentRef = db.collection("payments").doc(data.paymentId);
+  const chargeSnapshot = await chargeRef.get();
+  if (!chargeSnapshot.exists) {
     throw new HttpsError("not-found", "No existe el cobro indicado.");
   }
 
-  const chargeData = chargeDoc.data() ?? {};
-  const propertyId = String(chargeData.propertyId ?? "").trim();
+  const initialChargeData = chargeSnapshot.data() ?? {};
+  const propertyId = String(initialChargeData.propertyId ?? "").trim();
   if (!propertyId) {
     throw new HttpsError(
       "failed-precondition",
       "El cobro no tiene una unidad asociada.",
     );
   }
-
-  const paymentDoc = await db.collection("payments").doc(data.paymentId).get();
-  const paymentData = paymentDoc.data() ?? {};
-
   await assertOwnerScopeAccess(request, propertyId);
 
-  await db
-    .collection("payments")
-    .doc(data.paymentId)
-    .set(
-      {
-        amountConfirmed: Number(data.amountConfirmed),
-        status: "approved",
-        approvedAt: nowIso(),
-        approvedBy: request.auth?.uid ?? "system",
-      },
-      { merge: true },
-    );
-
-  await db
-    .collection("charges")
-    .doc(data.chargeId)
-    .set(
-      {
-        status: "paid",
-        paidAt: String(paymentData.reportedPaidAt ?? "").trim() || nowIso(),
-        overdueDays: 0,
-        lateFeeAmount: 0,
-        total: Number(chargeData.subtotal ?? chargeData.total ?? 0),
-        updatedAt: nowIso(),
-      },
-      { merge: true },
-    );
+  const { chargeData, paymentData } = await db.runTransaction(async (transaction) => {
+    const freshCharge = await transaction.get(chargeRef);
+    const paymentDoc = await transaction.get(paymentRef);
+    if (!freshCharge.exists) {
+      throw new HttpsError("not-found", "No existe el cobro indicado.");
+    }
+    const nextChargeData = freshCharge.data() ?? {};
+    const nextPaymentData = paymentDoc.data() ?? {};
+    if (String(nextChargeData.status ?? "") === "paid") {
+      throw new HttpsError(
+        "failed-precondition",
+        "La obligación ya fue pagada.",
+      );
+    }
+    if (!paymentDoc.exists) {
+      throw new HttpsError("not-found", "No existe el pago indicado.");
+    }
+    const approvedAt = nowIso();
+    transaction.update(paymentRef, {
+      amountConfirmed: Number(data.amountConfirmed),
+      status: "approved",
+      approvedAt,
+      approvedBy: request.auth?.uid ?? "system",
+    });
+    transaction.update(chargeRef, {
+      status: "paid",
+      paidAt: String(nextPaymentData.reportedPaidAt ?? "").trim() || approvedAt,
+      overdueDays: 0,
+      lateFeeAmount: 0,
+      total: Number(nextChargeData.subtotal ?? nextChargeData.total ?? 0),
+      updatedAt: approvedAt,
+    });
+    return { chargeData: nextChargeData, paymentData: nextPaymentData };
+  });
 
   let receiptResult: Record<string, unknown> | null = null;
 

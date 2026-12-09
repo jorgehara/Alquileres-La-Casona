@@ -78,6 +78,9 @@ export async function registerCashPaymentRecord(
       .collection("paymentIdempotency")
       .doc(input.idempotencyKey);
     const chargeRef = dependencies.db.collection("charges").doc(input.chargeId);
+    const paymentQuery = dependencies.db
+      .collection("payments")
+      .where("chargeId", "==", input.chargeId);
     const idempotencyDoc = await transaction.get(idempotencyRef);
 
     if (idempotencyDoc.exists) {
@@ -102,6 +105,17 @@ export async function registerCashPaymentRecord(
     }
 
     const charge = chargeDoc.data() ?? {};
+    const competingPayments = await transaction.get(paymentQuery);
+    const competingPayment = competingPayments.docs?.find((doc: { data: () => Record<string, unknown> }) => {
+      const payment = doc.data();
+      return String(payment.status ?? "") !== "rejected" && String(payment.method ?? "") !== "cash";
+    });
+    if (competingPayment) {
+      throw new HttpsError(
+        "failed-precondition",
+        "La obligación ya tiene un pago por transferencia o contingencia en curso.",
+      );
+    }
     if (String(charge.tenantId ?? "") !== input.tenantId) {
       throw new HttpsError(
         "permission-denied",

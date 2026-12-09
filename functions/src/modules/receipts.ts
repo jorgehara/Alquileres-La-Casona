@@ -10,7 +10,7 @@ import {
   smtpPass,
   smtpPort,
   smtpUser,
-  webAppUrl
+  webAppUrl,
 } from "../config.js";
 import { assertOwnerScopeAccess, requireRole } from "../lib/auth.js";
 import { nowIso, randomToken } from "../lib/utils.js";
@@ -58,6 +58,8 @@ type ReceiptRecord = {
   emailHistory: Array<Record<string, unknown>>;
   regeneratedAt?: string;
   regeneratedBy?: string;
+  receiptGenerationStatus?: "generating" | "completed";
+  generationStartedAt?: string;
   createdAt?: string;
   updatedAt?: string;
 };
@@ -76,12 +78,12 @@ type OwnerProfile = {
 const DEFAULT_OWNER_PROFILES = {
   block_1: {
     fullName: "Enzo",
-    dni: "44086381"
+    dni: "44086381",
   },
   block_2: {
     fullName: "Ivo",
-    dni: "46147628"
-  }
+    dni: "46147628",
+  },
 } as const;
 
 export const sendPaymentReceipt = onCall(async (request) => {
@@ -105,7 +107,10 @@ export const sendPaymentReceipt = onCall(async (request) => {
   const payment = paymentDoc.data() ?? {};
   const chargeId = String(payment.chargeId ?? "").trim();
   if (!chargeId) {
-    throw new HttpsError("failed-precondition", "El pago no tiene un cobro asociado.");
+    throw new HttpsError(
+      "failed-precondition",
+      "El pago no tiene un cobro asociado.",
+    );
   }
 
   const chargeDoc = await db.collection("charges").doc(chargeId).get();
@@ -115,7 +120,10 @@ export const sendPaymentReceipt = onCall(async (request) => {
 
   const propertyId = String(chargeDoc.data()?.propertyId ?? "").trim();
   if (!propertyId) {
-    throw new HttpsError("failed-precondition", "El cobro no tiene una unidad asociada.");
+    throw new HttpsError(
+      "failed-precondition",
+      "El cobro no tiene una unidad asociada.",
+    );
   }
 
   await assertOwnerScopeAccess(request, propertyId);
@@ -126,7 +134,7 @@ export const sendPaymentReceipt = onCall(async (request) => {
     actorUid: request.auth?.uid ?? "system",
     actorEmail: String(request.auth?.token.email ?? ""),
     actorName: String(request.auth?.token.email ?? "Administrador"),
-    actorRole: claims.role
+    actorRole: claims.role,
   });
 });
 
@@ -143,7 +151,9 @@ export const verifyPaymentReceipt = onRequest(async (request, response) => {
     return;
   }
 
-  const code = String(request.query.code ?? "").trim().toUpperCase();
+  const code = String(request.query.code ?? "")
+    .trim()
+    .toUpperCase();
 
   if (!code) {
     response.status(400).json({ ok: false, error: "missing_code" });
@@ -180,14 +190,14 @@ export const verifyPaymentReceipt = onRequest(async (request, response) => {
       paymentStatus: receipt.paymentStatus ?? "",
       status: receipt.status ?? "generated",
       verificationCode: receipt.verificationCode ?? "",
-      pdfUrl: receipt.pdfUrl ?? ""
-    }
+      pdfUrl: receipt.pdfUrl ?? "",
+    },
   });
 });
 
 export async function generateAndSendPaymentReceiptInternal(
   paymentId: string,
-  mode: ReceiptGenerationMode = {}
+  mode: ReceiptGenerationMode = {},
 ) {
   const actorUid = mode.actorUid ?? "system";
   const actorEmail = mode.actorEmail ?? "";
@@ -204,21 +214,24 @@ export async function generateAndSendPaymentReceiptInternal(
   const tenantId = String(payment.tenantId ?? "").trim();
 
   if (!chargeId || !tenantId) {
-    throw new HttpsError("failed-precondition", "El pago no tiene cobro o inquilino asociado.");
+    throw new HttpsError(
+      "failed-precondition",
+      "El pago no tiene cobro o inquilino asociado.",
+    );
   }
 
   const normalizedPaymentStatus = String(payment.status ?? "");
   if (!["approved", "provider_confirmed"].includes(normalizedPaymentStatus)) {
     throw new HttpsError(
       "failed-precondition",
-      "Solo se pueden emitir comprobantes para pagos confirmados."
+      "Solo se pueden emitir comprobantes para pagos confirmados.",
     );
   }
 
   const [chargeDoc, tenantDoc, existingReceiptDoc] = await Promise.all([
     db.collection("charges").doc(chargeId).get(),
     db.collection("tenants").doc(tenantId).get(),
-    receiptRef.get()
+    receiptRef.get(),
   ]);
 
   if (!chargeDoc.exists) {
@@ -226,30 +239,46 @@ export async function generateAndSendPaymentReceiptInternal(
   }
 
   if (!tenantDoc.exists) {
-    throw new HttpsError("not-found", "No existe el inquilino asociado al pago.");
+    throw new HttpsError(
+      "not-found",
+      "No existe el inquilino asociado al pago.",
+    );
   }
 
   const charge = chargeDoc.data() ?? {};
   const tenant = tenantDoc.data() ?? {};
-  const propertyId = String(charge.propertyId ?? tenant.propertyId ?? "").trim();
+  const propertyId = String(
+    charge.propertyId ?? tenant.propertyId ?? "",
+  ).trim();
 
   if (!propertyId) {
-    throw new HttpsError("failed-precondition", "El pago no tiene una propiedad/unidad asociada.");
+    throw new HttpsError(
+      "failed-precondition",
+      "El pago no tiene una propiedad/unidad asociada.",
+    );
   }
 
   const propertyDoc = await db.collection("properties").doc(propertyId).get();
   if (!propertyDoc.exists) {
-    throw new HttpsError("not-found", "No existe la propiedad asociada al pago.");
+    throw new HttpsError(
+      "not-found",
+      "No existe la propiedad asociada al pago.",
+    );
   }
 
   const property = propertyDoc.data() ?? {};
   const owner = await resolveOwnerForProperty(propertyDoc.id, property);
   const tenantName = String(tenant.fullName ?? "").trim();
   const tenantDni = String(tenant.dni ?? "").trim();
-  const tenantEmail = String(tenant.email ?? "").trim().toLowerCase();
-  const apartmentLabel = String(property.name ?? buildApartmentLabel(property)).trim();
+  const tenantEmail = String(tenant.email ?? "")
+    .trim()
+    .toLowerCase();
+  const apartmentLabel = String(
+    property.name ?? buildApartmentLabel(property),
+  ).trim();
   const amount = roundCurrency(
-    Number(payment.amountConfirmed ?? 0) || Number(payment.amountReported ?? charge.total ?? 0)
+    Number(payment.amountConfirmed ?? 0) ||
+      Number(payment.amountReported ?? charge.total ?? 0),
   );
   const period = String(charge.period ?? "").trim();
   const currency = "ARS";
@@ -263,7 +292,9 @@ export async function generateAndSendPaymentReceiptInternal(
     apartmentLabel ? null : "Falta la unidad/departamento.",
     period ? null : "Falta el periodo del alquiler.",
     amount > 0 ? null : "El monto del pago es invalido.",
-    mode.sendEmail !== false && tenantEmail ? null : "Falta el email del inquilino."
+    mode.sendEmail !== false && tenantEmail
+      ? null
+      : "Falta el email del inquilino.",
   ].filter(Boolean) as string[];
 
   if (validationErrors.length) {
@@ -274,7 +305,23 @@ export async function generateAndSendPaymentReceiptInternal(
     ? (existingReceiptDoc.data() as ReceiptRecord)
     : null;
 
-  if (existingReceipt && !mode.regenerate) {
+  if (existingReceipt?.receiptGenerationStatus === "generating") {
+    const startedAt = new Date(
+      String(existingReceipt.generationStartedAt ?? ""),
+    ).getTime();
+    if (Number.isFinite(startedAt) && Date.now() - startedAt < 10 * 60 * 1000) {
+      throw new HttpsError(
+        "aborted",
+        "El comprobante ya se está generando; reintente en unos instantes.",
+      );
+    }
+  }
+
+  if (
+    existingReceipt &&
+    !mode.regenerate &&
+    existingReceipt.receiptGenerationStatus !== "generating"
+  ) {
     if (mode.sendEmail === false) {
       return {
         ok: true,
@@ -284,7 +331,7 @@ export async function generateAndSendPaymentReceiptInternal(
         receiptNumber: existingReceipt.receiptNumber,
         verificationCode: existingReceipt.verificationCode,
         pdfUrl: existingReceipt.pdfUrl,
-        status: existingReceipt.status
+        status: existingReceipt.status,
       };
     }
 
@@ -293,7 +340,7 @@ export async function generateAndSendPaymentReceiptInternal(
       tenantEmail,
       tenantName,
       receipt: existingReceipt,
-      pdfBuffer
+      pdfBuffer,
     });
 
     const resendCount = Number(existingReceipt.resendCount ?? 0) + 1;
@@ -302,17 +349,24 @@ export async function generateAndSendPaymentReceiptInternal(
     await receiptRef.set(
       {
         resendCount,
-        sentAt: emailResult.ok ? nowIso() : existingReceipt.sentAt ?? null,
+        sentAt: emailResult.ok ? nowIso() : (existingReceipt.sentAt ?? null),
         emailStatus: emailResult.ok ? "sent" : "failed",
         status: nextStatus,
         lastError: emailResult.ok ? "" : emailResult.errorMessage,
         updatedAt: nowIso(),
         emailHistory: [
-          ...(Array.isArray(existingReceipt.emailHistory) ? existingReceipt.emailHistory : []),
-          buildEmailHistoryEntry(emailResult.ok ? "resent" : "failed", actorUid, actorEmail, emailResult.errorMessage)
-        ]
+          ...(Array.isArray(existingReceipt.emailHistory)
+            ? existingReceipt.emailHistory
+            : []),
+          buildEmailHistoryEntry(
+            emailResult.ok ? "resent" : "failed",
+            actorUid,
+            actorEmail,
+            emailResult.errorMessage,
+          ),
+        ],
       },
-      { merge: true }
+      { merge: true },
     );
 
     await appendAuditLog({
@@ -325,8 +379,8 @@ export async function generateAndSendPaymentReceiptInternal(
       metadata: {
         paymentId,
         tenantId,
-        receiptNumber: existingReceipt.receiptNumber
-      }
+        receiptNumber: existingReceipt.receiptNumber,
+      },
     });
 
     return {
@@ -338,12 +392,40 @@ export async function generateAndSendPaymentReceiptInternal(
       verificationCode: existingReceipt.verificationCode,
       pdfUrl: existingReceipt.pdfUrl,
       status: nextStatus,
-      error: emailResult.ok ? null : emailResult.errorMessage
+      error: emailResult.ok ? null : emailResult.errorMessage,
     };
   }
 
-  const receiptNumber = existingReceipt?.receiptNumber || await reserveReceiptNumber();
-  const verificationCode = existingReceipt?.verificationCode || await reserveVerificationCode();
+  const generationStartedAt = nowIso();
+  await db.runTransaction(async (transaction) => {
+    const current = await transaction.get(receiptRef);
+    const currentData = current.exists
+      ? (current.data() as ReceiptRecord)
+      : null;
+    const currentStartedAt = new Date(
+      String(currentData?.generationStartedAt ?? ""),
+    ).getTime();
+    if (
+      currentData?.receiptGenerationStatus === "generating" &&
+      Number.isFinite(currentStartedAt) &&
+      Date.now() - currentStartedAt < 10 * 60 * 1000
+    ) {
+      throw new HttpsError(
+        "aborted",
+        "El comprobante ya se está generando; reintente en unos instantes.",
+      );
+    }
+    transaction.set(
+      receiptRef,
+      { receiptGenerationStatus: "generating", generationStartedAt },
+      { merge: true },
+    );
+  });
+
+  const receiptNumber =
+    existingReceipt?.receiptNumber || (await reserveReceiptNumber());
+  const verificationCode =
+    existingReceipt?.verificationCode || (await reserveVerificationCode());
   const issuedAt = existingReceipt?.issuedAt || nowIso();
   const verificationUrl = `${webAppUrl.value()}/verificar-comprobante.html?code=${encodeURIComponent(verificationCode)}`;
   const contentHash = createReceiptHash({
@@ -353,13 +435,13 @@ export async function generateAndSendPaymentReceiptInternal(
     paymentId,
     amount,
     period,
-    issuedAt
+    issuedAt,
   });
 
   const qrBuffer = await QRCode.toBuffer(verificationUrl, {
     errorCorrectionLevel: "M",
     width: 220,
-    margin: 1
+    margin: 1,
   });
 
   const pdfBuffer = await buildReceiptPdf({
@@ -368,7 +450,7 @@ export async function generateAndSendPaymentReceiptInternal(
     owner,
     tenant: {
       fullName: tenantName,
-      dni: tenantDni
+      dni: tenantDni,
     },
     apartmentLabel,
     amount,
@@ -380,7 +462,7 @@ export async function generateAndSendPaymentReceiptInternal(
     verificationCode,
     verificationUrl,
     contentHash,
-    qrBuffer
+    qrBuffer,
   });
 
   const fileName = `comprobante-${receiptNumber}.pdf`;
@@ -417,9 +499,13 @@ export async function generateAndSendPaymentReceiptInternal(
     resendCount: Number(existingReceipt?.resendCount ?? 0),
     status: "generated",
     lastError: "",
-    emailHistory: Array.isArray(existingReceipt?.emailHistory) ? existingReceipt.emailHistory : [],
+    emailHistory: Array.isArray(existingReceipt?.emailHistory)
+      ? existingReceipt.emailHistory
+      : [],
+    receiptGenerationStatus: "completed",
+    generationStartedAt,
     createdAt: existingReceipt?.createdAt ?? nowIso(),
-    updatedAt: nowIso()
+    updatedAt: nowIso(),
   };
 
   if (mode.regenerate && existingReceipt) {
@@ -427,14 +513,17 @@ export async function generateAndSendPaymentReceiptInternal(
     receiptPayload.regeneratedBy = actorUid;
   }
 
-  let emailResult: { ok: boolean; errorMessage: string } = { ok: true, errorMessage: "" };
+  let emailResult: { ok: boolean; errorMessage: string } = {
+    ok: true,
+    errorMessage: "",
+  };
 
   if (mode.sendEmail !== false) {
     emailResult = await deliverReceiptEmail({
       tenantEmail,
       tenantName,
       receipt: receiptPayload,
-      pdfBuffer
+      pdfBuffer,
     });
     receiptPayload.emailStatus = emailResult.ok ? "sent" : "failed";
     receiptPayload.sentAt = emailResult.ok ? nowIso() : null;
@@ -442,7 +531,12 @@ export async function generateAndSendPaymentReceiptInternal(
     receiptPayload.lastError = emailResult.ok ? "" : emailResult.errorMessage;
     receiptPayload.emailHistory = [
       ...receiptPayload.emailHistory,
-      buildEmailHistoryEntry(emailResult.ok ? "sent" : "failed", actorUid, actorEmail, emailResult.errorMessage)
+      buildEmailHistoryEntry(
+        emailResult.ok ? "sent" : "failed",
+        actorUid,
+        actorEmail,
+        emailResult.errorMessage,
+      ),
     ];
   }
 
@@ -455,9 +549,9 @@ export async function generateAndSendPaymentReceiptInternal(
       receiptVerificationCode: verificationCode,
       receiptStatus: receiptPayload.status,
       receiptSentAt: receiptPayload.sentAt,
-      updatedAt: nowIso()
+      updatedAt: nowIso(),
     },
-    { merge: true }
+    { merge: true },
   );
 
   await appendAuditLog({
@@ -473,8 +567,8 @@ export async function generateAndSendPaymentReceiptInternal(
       ownerId: owner.id,
       verificationCode,
       emailed: mode.sendEmail !== false,
-      emailStatus: receiptPayload.emailStatus
-    }
+      emailStatus: receiptPayload.emailStatus,
+    },
   });
 
   return {
@@ -486,7 +580,7 @@ export async function generateAndSendPaymentReceiptInternal(
     verificationCode,
     pdfUrl,
     status: receiptPayload.status,
-    error: emailResult.ok ? null : emailResult.errorMessage
+    error: emailResult.ok ? null : emailResult.errorMessage,
   };
 }
 
@@ -505,9 +599,9 @@ async function reserveReceiptNumber() {
       {
         current: next,
         periodKey,
-        updatedAt: nowIso()
+        updatedAt: nowIso(),
       },
-      { merge: true }
+      { merge: true },
     );
 
     return next;
@@ -518,7 +612,10 @@ async function reserveReceiptNumber() {
 
 async function reserveVerificationCode() {
   for (let attempt = 0; attempt < 6; attempt += 1) {
-    const candidate = `LC-${randomToken(8).replace(/[^A-Za-z0-9]/g, "").toUpperCase().slice(0, 8)}`;
+    const candidate = `LC-${randomToken(8)
+      .replace(/[^A-Za-z0-9]/g, "")
+      .toUpperCase()
+      .slice(0, 8)}`;
     const snapshot = await db
       .collection("rentReceipts")
       .where("verificationCode", "==", candidate)
@@ -530,7 +627,10 @@ async function reserveVerificationCode() {
     }
   }
 
-  throw new HttpsError("internal", "No se pudo generar un codigo unico de verificacion.");
+  throw new HttpsError(
+    "internal",
+    "No se pudo generar un codigo unico de verificacion.",
+  );
 }
 
 function createReceiptHash(input: {
@@ -549,40 +649,53 @@ function createReceiptHash(input: {
     input.paymentId,
     roundCurrency(input.amount).toFixed(2),
     input.period,
-    input.issuedAt
+    input.issuedAt,
   ].join("|");
 
   return createHash("sha256").update(payload).digest("hex");
 }
 
-async function resolveOwnerForProperty(propertyId: string, property: Record<string, unknown>) {
+async function resolveOwnerForProperty(
+  propertyId: string,
+  property: Record<string, unknown>,
+) {
   const transferBlock = resolveTransferBlock(property);
-  const ownerId = String(property.ownerId ?? "").trim() || inferOwnerId(transferBlock);
+  const ownerId =
+    String(property.ownerId ?? "").trim() || inferOwnerId(transferBlock);
   const ownerRef = db.collection("owners").doc(ownerId);
   const ownerDoc = await ownerRef.get();
-  const bankAccountsDoc = await db.collection("settings").doc("bankAccounts").get();
+  const bankAccountsDoc = await db
+    .collection("settings")
+    .doc("bankAccounts")
+    .get();
   const bankAccounts = bankAccountsDoc.data() ?? {};
-  const bankProfile = transferBlock === "block_2"
-    ? (bankAccounts.block_2 ?? {})
-    : (bankAccounts.block_1 ?? {});
-  const defaultOwner = transferBlock === "block_2"
-    ? DEFAULT_OWNER_PROFILES.block_2
-    : DEFAULT_OWNER_PROFILES.block_1;
+  const bankProfile =
+    transferBlock === "block_2"
+      ? (bankAccounts.block_2 ?? {})
+      : (bankAccounts.block_1 ?? {});
+  const defaultOwner =
+    transferBlock === "block_2"
+      ? DEFAULT_OWNER_PROFILES.block_2
+      : DEFAULT_OWNER_PROFILES.block_1;
 
   if (!ownerDoc.exists) {
     await ownerRef.set(
       {
-        fullName: String(bankProfile.holderName ?? defaultOwner.fullName).trim(),
+        fullName: String(
+          bankProfile.holderName ?? defaultOwner.fullName,
+        ).trim(),
         dni: String(bankProfile.dni ?? defaultOwner.dni).trim(),
-        email: String(bankProfile.email ?? "").trim().toLowerCase(),
+        email: String(bankProfile.email ?? "")
+          .trim()
+          .toLowerCase(),
         phone: String(bankProfile.phone ?? "").trim(),
         transferBlock,
         alias: String(bankProfile.alias ?? "").trim(),
         cbu: String(bankProfile.cbu ?? "").trim(),
         createdAt: nowIso(),
-        updatedAt: nowIso()
+        updatedAt: nowIso(),
       },
-      { merge: true }
+      { merge: true },
     );
   }
 
@@ -590,35 +703,39 @@ async function resolveOwnerForProperty(propertyId: string, property: Record<stri
     await db.collection("properties").doc(propertyId).set(
       {
         ownerId,
-        updatedAt: nowIso()
+        updatedAt: nowIso(),
       },
-      { merge: true }
+      { merge: true },
     );
   }
 
   const resolvedOwnerDoc = await ownerRef.get();
   const ownerData = resolvedOwnerDoc.data() ?? {};
-  const resolvedDni = String(ownerData.dni ?? bankProfile.dni ?? defaultOwner.dni).trim();
+  const resolvedDni = String(
+    ownerData.dni ?? bankProfile.dni ?? defaultOwner.dni,
+  ).trim();
 
   if (!String(ownerData.dni ?? "").trim() && resolvedDni) {
     await ownerRef.set(
       {
         dni: resolvedDni,
-        updatedAt: nowIso()
+        updatedAt: nowIso(),
       },
-      { merge: true }
+      { merge: true },
     );
   }
 
   return {
     id: ownerRef.id,
-    fullName: String(ownerData.fullName ?? bankProfile.holderName ?? defaultOwner.fullName).trim(),
+    fullName: String(
+      ownerData.fullName ?? bankProfile.holderName ?? defaultOwner.fullName,
+    ).trim(),
     dni: resolvedDni,
     email: String(ownerData.email ?? "").trim(),
     phone: String(ownerData.phone ?? "").trim(),
     transferBlock,
     alias: String(ownerData.alias ?? bankProfile.alias ?? "").trim(),
-    cbu: String(ownerData.cbu ?? bankProfile.cbu ?? "").trim()
+    cbu: String(ownerData.cbu ?? bankProfile.cbu ?? "").trim(),
   } satisfies OwnerProfile;
 }
 
@@ -646,12 +763,12 @@ function buildApartmentLabel(property: Record<string, unknown>) {
 
 function resolveEffectivePaidAt(payment: Record<string, unknown>) {
   return String(
-    payment.approvedAt
-    ?? payment.providerConfirmedAt
-    ?? payment.paidAt
-    ?? payment.updatedAt
-    ?? payment.createdAt
-    ?? nowIso()
+    payment.approvedAt ??
+      payment.providerConfirmedAt ??
+      payment.paidAt ??
+      payment.updatedAt ??
+      payment.createdAt ??
+      nowIso(),
   );
 }
 
@@ -678,13 +795,15 @@ async function buildReceiptPdf(input: {
     info: {
       Title: input.receiptNumber,
       Author: "La Casona Alquileres",
-      Subject: "Comprobante de pago de alquiler"
-    }
+      Subject: "Comprobante de pago de alquiler",
+    },
   });
 
   const chunks: Buffer[] = [];
   const streamPromise = new Promise<Buffer>((resolve, reject) => {
-    doc.on("data", (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+    doc.on("data", (chunk) =>
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)),
+    );
     doc.on("end", () => resolve(Buffer.concat(chunks)));
     doc.on("error", reject);
   });
@@ -708,17 +827,14 @@ async function buildReceiptPdf(input: {
     .font("Times-Italic")
     .fontSize(24)
     .text("La", left, 56, { width: 180, lineBreak: false });
-  doc
-    .font("Times-Roman")
-    .fontSize(36)
-    .text("Casona", left, 76, { width: 220 });
+  doc.font("Times-Roman").fontSize(36).text("Casona", left, 76, { width: 220 });
   doc
     .fillColor(muted)
     .font("Helvetica")
     .fontSize(10.5)
     .text("ALQUILERES", left + 2, 120, {
       width: 180,
-      characterSpacing: 2.7
+      characterSpacing: 2.7,
     });
 
   doc
@@ -727,7 +843,7 @@ async function buildReceiptPdf(input: {
     .fontSize(22)
     .text("Comprobante de pago", right - 240, 62, {
       width: 240,
-      align: "right"
+      align: "right",
     });
   doc
     .fillColor(muted)
@@ -735,12 +851,17 @@ async function buildReceiptPdf(input: {
     .fontSize(10.5)
     .text(`N.º ${input.receiptNumber}`, right - 240, 96, {
       width: 240,
-      align: "right"
+      align: "right",
     })
-    .text(`Emisión ${formatDateTimeCompact(input.issuedAt)}`, right - 240, 112, {
-      width: 240,
-      align: "right"
-    });
+    .text(
+      `Emisión ${formatDateTimeCompact(input.issuedAt)}`,
+      right - 240,
+      112,
+      {
+        width: 240,
+        align: "right",
+      },
+    );
 
   doc
     .moveTo(left, 148)
@@ -764,21 +885,21 @@ async function buildReceiptPdf(input: {
     width: summaryColumnWidth,
     label: "Monto recibido",
     value: formatCurrency(input.amount),
-    emphasized: true
+    emphasized: true,
   });
   drawSummaryMetric(doc, {
     x: summaryX + summaryColumnWidth,
     y: summaryY,
     width: summaryColumnWidth,
     label: "Período",
-    value: formatPeriod(input.period)
+    value: formatPeriod(input.period),
   });
   drawSummaryMetric(doc, {
     x: summaryX + summaryColumnWidth * 2,
     y: summaryY,
     width: summaryColumnWidth,
     label: "Medio de pago",
-    value: humanizePaymentMethod(input.paymentMethod)
+    value: humanizePaymentMethod(input.paymentMethod),
   });
 
   drawPartyCard(doc, {
@@ -788,8 +909,8 @@ async function buildReceiptPdf(input: {
     width: cardWidth,
     rows: [
       ["Nombre", input.owner.fullName],
-      ["DNI", formatDni(input.owner.dni)]
-    ]
+      ["DNI", formatDni(input.owner.dni)],
+    ],
   });
   drawPartyCard(doc, {
     title: "Inquilino",
@@ -799,8 +920,8 @@ async function buildReceiptPdf(input: {
     rows: [
       ["Nombre", input.tenant.fullName],
       ["DNI", formatDni(input.tenant.dni)],
-      ["Unidad", input.apartmentLabel]
-    ]
+      ["Unidad", input.apartmentLabel],
+    ],
   });
 
   const statementTop = 444;
@@ -811,12 +932,10 @@ async function buildReceiptPdf(input: {
     `${input.tenant.fullName}, DNI ${formatDni(input.tenant.dni)},`,
     `la suma de ${formatCurrency(input.amount)},`,
     `en concepto de pago de alquiler correspondiente al período ${formatPeriod(input.period)},`,
-    `respecto de la unidad ${input.apartmentLabel}.`
+    `respecto de la unidad ${input.apartmentLabel}.`,
   ].join(" ");
 
-  doc
-    .roundedRect(left, statementTop + 4, 4, 104, 2)
-    .fill(green);
+  doc.roundedRect(left, statementTop + 4, 4, 104, 2).fill(green);
   doc
     .fillColor(green)
     .font("Helvetica-Bold")
@@ -829,7 +948,7 @@ async function buildReceiptPdf(input: {
     .text(formalText, left + 20, statementTop + 24, {
       width: contentWidth - 20,
       align: "justify",
-      lineGap: 4
+      lineGap: 4,
     });
 
   const verificationTop = 596;
@@ -846,28 +965,32 @@ async function buildReceiptPdf(input: {
     .strokeColor(line)
     .stroke();
 
-  doc.image(input.qrBuffer, left, verificationTop + 22, { width: 104, height: 104 });
+  doc.image(input.qrBuffer, left, verificationTop + 22, {
+    width: 104,
+    height: 104,
+  });
   doc
     .fillColor(green)
     .font("Helvetica-Bold")
     .fontSize(15)
     .text("Verificación digital", left + 128, verificationTop + 24, {
-      width: contentWidth - 128
+      width: contentWidth - 128,
     });
 
   const badgeX = left + 128;
   const badgeY = verificationTop + 56;
-  const badgeWidth = Math.min(150, Math.max(112, input.verificationCode.length * 8.6 + 22));
-  doc
-    .roundedRect(badgeX, badgeY, badgeWidth, 24, 12)
-    .fill(greenSoft);
+  const badgeWidth = Math.min(
+    150,
+    Math.max(112, input.verificationCode.length * 8.6 + 22),
+  );
+  doc.roundedRect(badgeX, badgeY, badgeWidth, 24, 12).fill(greenSoft);
   doc
     .fillColor(green)
     .font("Helvetica-Bold")
     .fontSize(11)
     .text(input.verificationCode, badgeX, badgeY + 7, {
       width: badgeWidth,
-      align: "center"
+      align: "center",
     });
   doc
     .fillColor(muted)
@@ -879,13 +1002,13 @@ async function buildReceiptPdf(input: {
       verificationTop + 88,
       {
         width: contentWidth - 128,
-        lineGap: 3
-      }
+        lineGap: 3,
+      },
     )
     .fillColor(green)
     .font("Helvetica-Bold")
     .text(shortVerificationUrl, left + 128, verificationTop + 122, {
-      width: contentWidth - 128
+      width: contentWidth - 128,
     });
 
   doc
@@ -893,10 +1016,10 @@ async function buildReceiptPdf(input: {
     .font("Helvetica")
     .fontSize(8.4)
     .text(`ID interno del pago: ${input.paymentId}`, left, 758, {
-      width: contentWidth
+      width: contentWidth,
     })
     .text(`Hash de contenido: ${input.contentHash}`, left, 772, {
-      width: contentWidth
+      width: contentWidth,
     });
 
   doc
@@ -907,48 +1030,54 @@ async function buildReceiptPdf(input: {
       "La Casona Alquileres emite este comprobante como constancia digital verificable de pago.",
       left,
       805,
-      { width: contentWidth, align: "center" }
+      { width: contentWidth, align: "center" },
     );
 
   doc.end();
   return streamPromise;
 }
 
-function drawSummaryMetric(doc: PDFKit.PDFDocument, input: {
-  x: number;
-  y: number;
-  width: number;
-  label: string;
-  value: string;
-  emphasized?: boolean;
-}) {
+function drawSummaryMetric(
+  doc: PDFKit.PDFDocument,
+  input: {
+    x: number;
+    y: number;
+    width: number;
+    label: string;
+    value: string;
+    emphasized?: boolean;
+  },
+) {
   doc
     .fillColor("#697386")
     .font("Helvetica-Bold")
     .fontSize(10)
     .text(input.label.toUpperCase(), input.x, input.y, {
       width: input.width,
-      characterSpacing: 1
+      characterSpacing: 1,
     });
   doc
     .fillColor("#173f2c")
     .font(input.emphasized ? "Helvetica-Bold" : "Helvetica-Bold")
     .fontSize(input.emphasized ? 22 : 13.5)
     .text(input.value, input.x, input.y + (input.emphasized ? 16 : 18), {
-      width: input.width - 12
+      width: input.width - 12,
     });
 }
 
-function drawPartyCard(doc: PDFKit.PDFDocument, input: {
-  title: string;
-  x: number;
-  y: number;
-  width: number;
-  rows: Array<[string, string]>;
-}) {
+function drawPartyCard(
+  doc: PDFKit.PDFDocument,
+  input: {
+    title: string;
+    x: number;
+    y: number;
+    width: number;
+    rows: Array<[string, string]>;
+  },
+) {
   const headerHeight = 22;
   const rowHeight = 30;
-  const height = 24 + headerHeight + (input.rows.length * rowHeight) + 8;
+  const height = 24 + headerHeight + input.rows.length * rowHeight + 8;
 
   doc
     .roundedRect(input.x, input.y, input.width, height, 16)
@@ -975,14 +1104,14 @@ function drawPartyCard(doc: PDFKit.PDFDocument, input: {
       .font("Helvetica")
       .fontSize(10.2)
       .text(label, input.x + 18, rowY, {
-        width: 82
+        width: 82,
       });
     doc
       .fillColor("#1f2933")
       .font("Helvetica-Bold")
       .fontSize(11.2)
       .text(value, input.x + 100, rowY, {
-        width: input.width - 118
+        width: input.width - 118,
       });
     rowY += rowHeight;
   });
@@ -999,9 +1128,9 @@ async function uploadReceiptPdf(storagePath: string, buffer: Buffer) {
     metadata: {
       cacheControl: "private, max-age=0, no-cache",
       metadata: {
-        firebaseStorageDownloadTokens: downloadToken
-      }
-    }
+        firebaseStorageDownloadTokens: downloadToken,
+      },
+    },
   });
 
   return `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(storagePath)}?alt=media&token=${downloadToken}`;
@@ -1027,7 +1156,10 @@ async function deliverReceiptEmail(input: {
   const port = Number(smtpPort.value() || 465);
 
   if (!host || !user || !pass || !from) {
-    return { ok: false, errorMessage: "Falta configurar SMTP para el envio de comprobantes." };
+    return {
+      ok: false,
+      errorMessage: "Falta configurar SMTP para el envio de comprobantes.",
+    };
   }
 
   try {
@@ -1035,7 +1167,7 @@ async function deliverReceiptEmail(input: {
       host,
       port,
       secure: port === 465,
-      auth: { user, pass }
+      auth: { user, pass },
     });
 
     await transporter.sendMail({
@@ -1048,16 +1180,19 @@ async function deliverReceiptEmail(input: {
         {
           filename: `comprobante-${input.receipt.receiptNumber}.pdf`,
           content: input.pdfBuffer,
-          contentType: "application/pdf"
-        }
-      ]
+          contentType: "application/pdf",
+        },
+      ],
     });
 
     return { ok: true, errorMessage: "" };
   } catch (error) {
     return {
       ok: false,
-      errorMessage: error instanceof Error ? error.message : "No se pudo enviar el comprobante por email."
+      errorMessage:
+        error instanceof Error
+          ? error.message
+          : "No se pudo enviar el comprobante por email.",
     };
   }
 }
@@ -1080,7 +1215,7 @@ function buildReceiptEmailText(tenantName: string, receipt: ReceiptRecord) {
     `Verificacion online: ${receipt.verificationUrl}`,
     "",
     "Saludos,",
-    "La Casona Alquileres"
+    "La Casona Alquileres",
   ].join("\n");
 }
 
@@ -1116,14 +1251,14 @@ function buildEmailHistoryEntry(
   status: "sent" | "resent" | "failed",
   actorUid: string,
   actorEmail: string,
-  errorMessage: string
+  errorMessage: string,
 ) {
   return {
     status,
     actorUid,
     actorEmail,
     errorMessage,
-    happenedAt: nowIso()
+    happenedAt: nowIso(),
   };
 }
 
@@ -1145,12 +1280,14 @@ async function appendAuditLog(input: {
     actorUid: input.actorUid,
     actorEmail: input.actorEmail,
     actorName: input.actorName,
-    createdAt: nowIso()
+    createdAt: nowIso(),
   });
 }
 
-function setPublicCors(response: { set: (key: string, value: string) => unknown }) {
-  response.set("Access-Control-Allow-Origin", "*");
+function setPublicCors(response: {
+  set: (key: string, value: string) => unknown;
+}) {
+  response.set("Access-Control-Allow-Origin", webAppUrl.value());
   response.set("Access-Control-Allow-Methods", "GET, OPTIONS");
   response.set("Access-Control-Allow-Headers", "Content-Type");
 }
@@ -1171,7 +1308,7 @@ function formatCurrency(value: number) {
   return new Intl.NumberFormat("es-AR", {
     style: "currency",
     currency: "ARS",
-    maximumFractionDigits: 2
+    maximumFractionDigits: 2,
   }).format(value);
 }
 
@@ -1180,7 +1317,7 @@ function formatDate(value: string) {
   return new Intl.DateTimeFormat("es-AR", {
     day: "2-digit",
     month: "2-digit",
-    year: "numeric"
+    year: "numeric",
   }).format(date);
 }
 
@@ -1191,7 +1328,7 @@ function formatDateTimeLong(value: string) {
     month: "2-digit",
     year: "numeric",
     hour: "2-digit",
-    minute: "2-digit"
+    minute: "2-digit",
   }).format(date);
 }
 
@@ -1203,7 +1340,7 @@ function formatDateTimeCompact(value: string) {
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
-    hour12: false
+    hour12: false,
   }).format(date);
   return formatted.replace(",", " ·");
 }
@@ -1217,7 +1354,7 @@ function formatPeriod(period: string) {
   const date = new Date(`${year}-${month}-01T00:00:00`);
   return new Intl.DateTimeFormat("es-AR", {
     month: "long",
-    year: "numeric"
+    year: "numeric",
   }).format(date);
 }
 

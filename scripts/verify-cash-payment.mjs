@@ -12,17 +12,26 @@ const ts = createRequire(
 
 function loadCore(dependencies) {
   const source = read("functions/src/modules/cashPayments.ts");
-  const start = source.indexOf("export async function registerCashPaymentRecord");
+  const start = source.indexOf(
+    "export async function registerCashPaymentRecord",
+  );
   const end = source.length;
   assert.notEqual(start, -1, "cash payment core must exist");
   const compiled = ts.transpileModule(
     source.slice(start, end).replace("export async function", "async function"),
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
   ).outputText;
-  return vm.runInNewContext(`${compiled}\nregisterCashPaymentRecord`, dependencies);
+  return vm.runInNewContext(
+    `${compiled}\nregisterCashPaymentRecord`,
+    dependencies,
+  );
 }
 
-function fixture({ chargeStatus = "pending", existingIdempotency = null } = {}) {
+function fixture({
+  chargeStatus = "pending",
+  existingIdempotency = null,
+  receiptFailure = false,
+} = {}) {
   const calls = [];
   let paymentSequence = 0;
   const charge = {
@@ -42,12 +51,23 @@ function fixture({ chargeStatus = "pending", existingIdempotency = null } = {}) 
   const db = {
     collection(name) {
       return {
+        where(field, operator, value) {
+          assert.equal(name, "payments");
+          assert.equal(field, "chargeId");
+          assert.equal(operator, "==");
+          assert.equal(value, "charge-1");
+          return { kind: "payment-query" };
+        },
         doc(id) {
           if (name === "charges") return refs.charge;
           if (name === "paymentIdempotency") return refs.idempotency;
           if (name === "payments") {
             const paymentId = id || `cash-payment-${++paymentSequence}`;
-            return { path: `payments/${paymentId}`, kind: "payment", id: paymentId };
+            return {
+              path: `payments/${paymentId}`,
+              kind: "payment",
+              id: paymentId,
+            };
           }
           if (name === "auditLogs") {
             const auditId = id || "audit-1";
@@ -60,8 +80,10 @@ function fixture({ chargeStatus = "pending", existingIdempotency = null } = {}) 
     async runTransaction(callback) {
       const tx = {
         async get(ref) {
-          calls.push(["get", ref.path]);
-          if (ref.kind === "charge") return { exists: true, id: ref.id, data: () => charge };
+          calls.push(["get", ref.path ?? ref.kind]);
+          if (ref.kind === "payment-query") return { docs: [] };
+          if (ref.kind === "charge")
+            return { exists: true, id: ref.id, data: () => charge };
           if (ref.kind === "idempotency") {
             return idempotency
               ? { exists: true, id: "key-1", data: () => idempotency }
@@ -95,7 +117,10 @@ function fixture({ chargeStatus = "pending", existingIdempotency = null } = {}) 
       db,
       HttpsError,
       nowIso: () => "2026-12-10T15:00:00.000Z",
-      generateReceipt: async (paymentId) => ({ ok: true, receiptId: `payment_${paymentId}` }),
+      generateReceipt: async (paymentId) => {
+        if (receiptFailure) throw new Error("receipt provider unavailable");
+        return { ok: true, receiptId: `payment_${paymentId}` };
+      },
     },
   };
 }
@@ -125,7 +150,8 @@ test("registers a full cash payment transactionally and generates a receipt", as
   assert.equal(paymentCreate?.[2]?.origin, "administrative");
   assert.ok(
     fixtureData.calls.some(
-      ([kind, path]) => kind === "create" && String(path).startsWith("auditLogs/"),
+      ([kind, path]) =>
+        kind === "create" && String(path).startsWith("auditLogs/"),
     ),
   );
   assert.ok(fixtureData.calls.some(([kind]) => kind === "create"));
@@ -135,13 +161,42 @@ test("registers a full cash payment transactionally and generates a receipt", as
 test("rejects an already paid charge", async () => {
   const fixtureData = fixture({ chargeStatus: "paid" });
   const fn = loadCore(fixtureData.dependencies);
-  await assert.rejects(fn(request, fixtureData.dependencies), { code: "failed-precondition" });
+  await assert.rejects(fn(request, fixtureData.dependencies), {
+    code: "failed-precondition",
+  });
 });
 
 test("rejects an amount that does not equal the charge total", async () => {
   const fixtureData = fixture();
   const fn = loadCore(fixtureData.dependencies);
-  await assert.rejects(fn({ ...request, amount: 999 }, fixtureData.dependencies), { code: "failed-precondition" });
+  await assert.rejects(
+    fn({ ...request, amount: 999 }, fixtureData.dependencies),
+    { code: "failed-precondition" },
+  );
+});
+
+test("keeps the payment committed when receipt generation fails and supports recovery", async () => {
+  const failedFixture = fixture({ receiptFailure: true });
+  const failedFn = loadCore(failedFixture.dependencies);
+  const failed = await failedFn(request, failedFixture.dependencies);
+  assert.equal(failed.receiptStatus, "pending");
+  assert.equal(failed.receiptError, "No se pudo generar el recibo.");
+  assert.equal(failedFixture.charge.status, "paid");
+
+  const recoveryFixture = fixture({
+    existingIdempotency: {
+      fingerprint: "tenant-1|charge-1|1000.00|2026-12-10",
+      paymentId: "cash-payment-recovered",
+      status: "approved",
+    },
+  });
+  const recovered = await loadCore(recoveryFixture.dependencies)(
+    request,
+    recoveryFixture.dependencies,
+  );
+  assert.equal(recovered.replayed, true);
+  assert.equal(recovered.receiptStatus, "generated");
+  assert.equal(recovered.receiptId, "payment_cash-payment-recovered");
 });
 
 test("replays the prior result for the same idempotency key", async () => {
@@ -157,7 +212,10 @@ test("replays the prior result for the same idempotency key", async () => {
   const result = await fn(request, fixtureData.dependencies);
   assert.equal(result.paymentId, "cash-payment-existing");
   assert.equal(result.replayed, true);
-  assert.equal(fixtureData.calls.filter(([kind]) => kind === "create").length, 0);
+  assert.equal(
+    fixtureData.calls.filter(([kind]) => kind === "create").length,
+    0,
+  );
 });
 
 test("rejects reuse of an idempotency key with different content", async () => {
@@ -169,12 +227,27 @@ test("rejects reuse of an idempotency key with different content", async () => {
     },
   });
   const fn = loadCore(fixtureData.dependencies);
-  await assert.rejects(fn(request, fixtureData.dependencies), { code: "already-exists" });
+  await assert.rejects(fn(request, fixtureData.dependencies), {
+    code: "already-exists",
+  });
 });
 
-test("does not require transfer receipt ids or invoke an external payment provider", () => {
+test("coordinates cash registration with existing transfer or contingency payments", () => {
   const source = read("functions/src/modules/cashPayments.ts");
   assert.match(source, /method:\s*["']cash["']/);
-  assert.doesNotMatch(source, /submitContingencyTransferPayment/);
+  assert.match(source, /paymentIdempotency/);
+  assert.match(source, /paymentQuery[\s\S]*transaction\.get\(paymentQuery\)/);
+  assert.match(source, /transfer|contingency/i);
   assert.doesNotMatch(source, /mercadopago/i);
+});
+
+test("keeps receipt recovery deterministic and external finance blocked for cash", () => {
+  const receipts = read("functions/src/modules/receipts.ts");
+  const finance = read("functions/src/financialSync.ts");
+  assert.match(receipts, /doc\(`payment_\$\{paymentId\}`\)/);
+  assert.match(receipts, /existingReceipt\s*&&\s*!mode\.regenerate/);
+  assert.match(receipts, /receiptGenerationStatus/);
+  assert.match(receipts, /runTransaction/);
+  assert.match(finance, /payment\.method.*cash/);
+  assert.match(finance, /no se sincronizan/i);
 });
