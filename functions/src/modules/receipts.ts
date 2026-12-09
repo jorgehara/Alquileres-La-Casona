@@ -292,7 +292,7 @@ export async function generateAndSendPaymentReceiptInternal(
     apartmentLabel ? null : "Falta la unidad/departamento.",
     period ? null : "Falta el periodo del alquiler.",
     amount > 0 ? null : "El monto del pago es invalido.",
-    mode.sendEmail !== false && tenantEmail
+    mode.sendEmail === false || tenantEmail
       ? null
       : "Falta el email del inquilino.",
   ].filter(Boolean) as string[];
