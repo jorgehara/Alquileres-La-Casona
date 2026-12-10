@@ -249,7 +249,7 @@ foreach ($cf in $credSearch) {
         Line ""
         Line "**Archivo**: " + $cf
         Line "---CONTENIDO---"
-        Line (Get-Content $cf -Raw)
+        Line "Contenido omitido para evitar exposición de credenciales."
         Line "---FIN---"
     }
 }
