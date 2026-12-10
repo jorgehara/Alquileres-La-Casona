@@ -9,7 +9,7 @@
 <h2>6. RF-03 y despliegue</h2><p>Departamento 1 permanece sin cambios: faltan fecha/importe/referencia/período, estado de diciembre, fecha de modalidad y renovación. Runbook corregido: confirmar CLI antes de cualquier dry-run; rules/indexes y Storage se revisan primero por la nueva colección scoped, luego Functions, luego Hosting; smoke tests con escritura requieren autorización y fixtures aislados. Rollback es de código/configuración, nunca restauración destructiva completa; preserva pagos posteriores.</p>
 <h2>7. Bloqueantes reales</h2><ul><li>SEC-001: rotación/revocación autorizada.</li><li>Política financialSync aprobada.</li><li>Confirmaciones y conciliación autorizada de Departamento 1.</li><li>Backup productivo y restauración aislada autorizados.</li><li>Autorización explícita de deploy, smoke tests productivos y honorarios.</li></ul>
 <h2>Control</h2><pre>MISSION: LA_CASONA_D10_PRE_PRODUCTION_CLOSURE
-RELEASE_CANDIDATE: __CODE_COMMIT__
+RELEASE_CANDIDATE: a72b3af24f1c50ebf93e643daf0a00bf01ebbbdf
 LOCAL_DEMO_RUNNING: PASS_AFTER_START
 DEMO_PERIOD_CORRECT: PASS_2026_12_BA; JANUARY_SCENARIO_SEPARATE
 DEMO_RESET_FAIL_CLOSED: PASS_WRONG_PROJECT_AND_NONLOCAL_HOSTS_EXIT_1
