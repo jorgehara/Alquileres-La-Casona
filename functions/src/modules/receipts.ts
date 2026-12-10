@@ -1301,6 +1301,10 @@ function humanizePaymentMethod(method: string) {
     return "Transferencia bancaria";
   }
 
+  if (method === "cash") {
+    return "Efectivo";
+  }
+
   return "Medio no informado";
 }
 

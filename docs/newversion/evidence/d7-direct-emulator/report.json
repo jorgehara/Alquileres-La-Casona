@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-09T21:33:58.601Z",
+  "generatedAt": "2026-12-10T13:42:41.661Z",
   "projectId": "demo-alquileres-la-casona",
   "emulatorHosts": {
     "functionHost": "127.0.0.1:5001",
@@ -16,12 +16,12 @@
       "detail": ""
     },
     {
-      "name": "security deposit PDF retrieved: security-deposit-receipts/d7-tenant/securityDeposit_D0tSpN1WxwLmpUw8ts94.pdf",
+      "name": "security deposit PDF retrieved: security-deposit-receipts/d7-tenant/securityDeposit_f0oZP6Hn2ZH7Oqx21fVR.pdf",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "security deposit PDF retrieved: security-deposit-receipts/d7-tenant/securityDeposit_uBEJTQa49dKUNdK7J7qR.pdf",
+      "name": "security deposit PDF retrieved: security-deposit-receipts/d7-tenant/securityDeposit_u4ewFA8VkaHsvBQTXSBw.pdf",
       "ok": true,
       "detail": ""
     },
@@ -32,6 +32,11 @@
     },
     {
       "name": "cash registration generates receipt with sendEmail=false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "cash receipt PDF content verified",
       "ok": true,
       "detail": ""
     },

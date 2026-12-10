@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
+import { execFile as execFileCallback } from "node:child_process";
+import { promisify } from "node:util";
 import { createRequire } from "node:module";
 
 const requireFromFunctions = createRequire(
@@ -26,6 +28,7 @@ const tenantUser = {
   email: "d7-tenant@example.test",
   password: "D7Local123!",
 };
+const execFile = promisify(execFileCallback);
 const checks = [];
 
 assertLocalOnly();
@@ -274,6 +277,12 @@ async function testCashPayment() {
     .download();
   assert.equal(pdf.subarray(0, 4).toString(), "%PDF");
   await writeFile("docs/newversion/evidence/recibo-alquiler-efectivo-demo.pdf", pdf);
+  const extracted = await extractPdfText("docs/newversion/evidence/recibo-alquiler-efectivo-demo.pdf");
+  assert.match(extracted, /Efectivo/i);
+  assert.match(extracted, /1\.000,00/);
+  assert.match(extracted, /Synthetic Tenant/i);
+  assert.match(extracted, /diciembre de 2026/i);
+  record("cash receipt PDF content verified", true);
   const after = (await db.doc("charges/d7-deposit-rent").get()).data();
   assert.equal(after.total, before.total);
   assert.equal(after.status, "paid");
@@ -506,6 +515,11 @@ async function writeReport() {
     `${artifactDir}/report.md`,
     `# D7 direct emulator evidence\\n\\nCommand: ${command}\\n\\nAll fixtures are synthetic; no production credentials or providers were used.\\n\\n${lines}\\n`,
   );
+}
+
+async function extractPdfText(path) {
+  const { stdout } = await execFile("pdftotext", [path, "-"], { windowsHide: true });
+  return stdout;
 }
 
 function record(name, ok, detail = "") {

@@ -1,0 +1,19 @@
+{
+  "projectId": "demo-alquileres-la-casona",
+  "url": "http://127.0.0.1:5000/",
+  "syntheticOnly": true,
+  "admin": {
+    "depositUi": true,
+    "cashUi": true,
+    "screenshot": "d9-admin-ready.png"
+  },
+  "tenant": {
+    "currentChargeVisible": true,
+    "historyVisible": true,
+    "screenshot": "d9-tenant-ready.png"
+  },
+  "consoleErrors": [
+    "Firestore permission-denied while tenant session listens to settings/bankAccounts; existing rules allow settings reads only for admins or bootstrap. No production data was involved."
+  ],
+  "interpretation": "Portal content was visible, but tenant transfer-account listener needs an owner-approved rules/product decision before production release."
+}
