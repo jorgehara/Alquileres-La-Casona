@@ -1,0 +1,37 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><title>La Casona — D10 Pre-Production Closure</title><style>body{font-family:Arial;max-width:1050px;margin:30px auto;color:#17251d;line-height:1.45}pre{background:#f3f6f3;padding:14px;white-space:pre-wrap}.pass{color:#176b3a}.warn{color:#995800}.block{color:#9b2020}</style></head><body>
+<h1>Alquileres La Casona — D10 Pre-Production Closure</h1>
+<p>Informe corto de cierre local. No se ejecutaron escrituras productivas, push, deploy, backup productivo ni rotación de secretos.</p>
+<h2>1. Demo y fixture</h2><p class="pass">La demo usa exclusivamente <code>demo-alquileres-la-casona</code> y hosts locales. El reset falla cerrado si el proyecto no coincide o si Firestore/Auth/Storage no apuntan a emuladores. El período actual se calcula con <code>America/Argentina/Buenos_Aires</code>: en esta ejecución, <code>2026-12</code>; el escenario enero 2027 queda separado en <code>demoScenarios/d9-january-2027</code>.</p><p>URL: <code>http://127.0.0.1:5000/</code>. Usuarios: <code>d9-admin@example.test</code> y <code>d9-tenant@example.test</code>, ambos con contraseña sintética <code>D9Demo123!</code>. Reset: <code>node scripts/prepare-d9-demo.mjs</code>.</p>
+<h2>2. Correcciones mínimas</h2><ul><li>Fixture D9 dinámico y fail-closed.</li><li>Lectura tenant de cuentas bancarias aislada a <code>tenantBankAccounts/{ownerScope}</code>; no se expone <code>settings/bankAccounts</code>.</li><li>Regla verificada: tenant propio 200, otro propietario 403, anónimo 403.</li><li>Verificador Playwright actualizado al mes actual y sin errores de consola.</li></ul>
+<h2>3. Evidencia pendiente cerrada</h2><p class="pass">Backend y PDF ya tenían aceptación. La verificación focalizada D10 confirmó UI admin de depósito/efectivo, portal tenant con cargo actual e historial, descarga/evidencia previa de recibos y cero errores de consola después del aislamiento bancario. Esto demuestra UI visible/lectura y backend; la aceptación manual del propietario sigue pendiente.</p>
+<h2>4. financialSync</h2><p>Contrato actual: solo pagos <code>approved</code>/<code>provider_confirmed</code> no cash se envían a <code>/syncRentalPayment</code>. Cash queda fuera y no se clasifica como transferencia. Alternativa A: sincronizar cash como ingreso de alquiler con método explícito, solo mediante mock/staging y aprobación. Alternativa B: mantenerlo fuera con reporte de conciliación aprobado. Los depósitos requieren concepto de garantía separado; no se contabilizan como renta. No se eligió una política productiva.</p>
+<h2>5. SEC-001</h2><p class="block">No remediado. Se consolidaron fichas ejecutables por Firebase, Mercado Pago, SMTP, Twilio, WhatsApp/Meta, Claude y bot financiero, con responsable, sustitución, verificación, revocación y riesgo. No se incluyen valores sensibles. No ejecutar <code>scripts/backup-production.ps1</code> ni <code>scripts/auditoria.ps1</code> sin sanitización/autorización.</p>
+<h2>6. RF-03 y despliegue</h2><p>Departamento 1 permanece sin cambios: faltan fecha/importe/referencia/período, estado de diciembre, fecha de modalidad y renovación. Runbook corregido: confirmar CLI antes de cualquier dry-run; rules/indexes y Storage se revisan primero por la nueva colección scoped, luego Functions, luego Hosting; smoke tests con escritura requieren autorización y fixtures aislados. Rollback es de código/configuración, nunca restauración destructiva completa; preserva pagos posteriores.</p>
+<h2>7. Bloqueantes reales</h2><ul><li>SEC-001: rotación/revocación autorizada.</li><li>Política financialSync aprobada.</li><li>Confirmaciones y conciliación autorizada de Departamento 1.</li><li>Backup productivo y restauración aislada autorizados.</li><li>Autorización explícita de deploy, smoke tests productivos y honorarios.</li></ul>
+<h2>Control</h2><pre>MISSION: LA_CASONA_D10_PRE_PRODUCTION_CLOSURE
+RELEASE_CANDIDATE: __CODE_COMMIT__
+LOCAL_DEMO_RUNNING: PASS_AFTER_START
+DEMO_PERIOD_CORRECT: PASS_2026_12_BA; JANUARY_SCENARIO_SEPARATE
+DEMO_RESET_FAIL_CLOSED: PASS_WRONG_PROJECT_AND_NONLOCAL_HOSTS_EXIT_1
+RF01_UI_SUBMISSION: BACKEND_E2E_PASS; UI_VISIBLE; OWNER_MANUAL_ACCEPTANCE_PENDING
+RF04_UI_SUBMISSION: BACKEND_E2E_PASS; UI_VISIBLE; OWNER_MANUAL_ACCEPTANCE_PENDING
+PDF_CONTENT_VERIFIED: PASS
+TENANT_BANK_ACCOUNTS_PERMISSION: PASS_OWN_200_OTHER_403_ANON_403
+OWNER_MANUAL_ACCEPTANCE: PENDING
+FINANCIAL_SYNC_DECISION_READY: PASS_ALTERNATIVES_A_B
+FINANCIAL_SYNC_POLICY_APPROVED: NO
+SEC001_EXECUTION_CARDS_READY: PASS
+SEC001_REMEDIATED: NO
+RF03_CLIENT_CONFIRMATIONS: PENDING
+RF03_RECONCILIATION_EXECUTED: NO
+RF02_PRODUCTION_CUTOVER: NOT_SELECTED
+BACKUP_PLAN_READY: PASS_NOT_EXECUTED
+BACKUP_EXECUTED: NO
+DEPLOYMENT_RUNBOOK_VERIFIED: PASS_NOT_EXECUTED
+ROLLBACK_PLAN_READY: PASS
+PRODUCTION_MODIFIED: NO
+PUSH_EXECUTED: NO
+DEPLOYMENT_EXECUTED: NO
+PRODUCTION_READY: NO
+NEXT_ACTION: OWNER_MANUAL_DEMO_THEN_SECURITY_ROTATION_AND_AUTHORIZED_RECONCILIATION</pre>
+</body></html>

@@ -13,7 +13,7 @@
 
 1. Obtener el proyecto Firebase productivo por el canal autorizado, sin copiar secretos.
 2. Registrar versión de Hosting/Functions desplegada, hashes de artefactos, reglas e índices.
-3. Comparar contra el commit candidato mediante `git diff <producción-documentada>..<candidate>` y `firebase deploy --only ... --dry-run` si el CLI lo soporta.
+3. Comparar contra el commit candidato mediante `git diff <producción-documentada>..<candidate>`. No usar `firebase deploy --dry-run` por suposición: primero ejecutar `firebase --version` y `firebase deploy --help`, confirmar que la versión instalada documenta explícitamente esa opción y probarla únicamente en un proyecto aislado; si no está documentada, omitirla.
 4. Confirmar compatibilidad frontend/backend: nombres de callable, campos de pagos, recibos, reglas e índices.
 
 ## 2. Respaldo y restauración aislada
@@ -26,12 +26,13 @@
 
 ## 3. Orden de despliegue
 
+La nueva lectura tenant usa `tenantBankAccounts/{ownerScope}` y las reglas deben existir antes de que el frontend la consuma. Functions no depende técnicamente del orden de reglas para inicializar, pero el Hosting nuevo no debe publicarse antes de que rules/indexes y Functions estén saludables.
+
 1. Validar configuración de secretos en el proveedor; no imprimir valores.
-2. Desplegar Functions y esperar estado saludable.
-3. Desplegar Firestore rules/indexes cuando corresponda y esperar construcción de índices.
-4. Desplegar Storage rules.
-5. Desplegar Hosting.
-6. Ejecutar smoke tests contra el entorno autorizado: login admin/tenant, lectura de cargos, depósito, efectivo, recibo, historial y rechazo de métodos incompatibles.
+2. Aplicar Firestore rules/indexes y Storage rules solo si el diff fue revisado; esperar índices y verificar que la regla scoped rechace otro propietario y usuarios anónimos.
+3. Desplegar Functions y esperar estado saludable.
+4. Desplegar Hosting.
+5. Ejecutar smoke tests contra un entorno autorizado: login admin/tenant, lectura de cargos, depósito, efectivo, recibo, historial y rechazo de métodos incompatibles. Los tests que escriben requieren autorización específica y fixtures aislados.
 
 ## 4. Transición diciembre/enero y Departamento 1
 
@@ -57,6 +58,10 @@ Rollback de código únicamente: volver a la versión anterior de Functions/Host
 - Congelar temporalmente nuevas escrituras solo si el propietario lo autoriza y existe comunicación al usuario.
 - Comparar el estado actual con el último respaldo y preservar documentos posteriores.
 - Corregir código/configuración y reanudar operaciones después de verificar integridad.
+
+## Verificación financiera y smoke tests
+
+No probar `financialSync` contra el bot real. La prueba depende de la política aprobada: alternativa A usa un mock que recibe un ingreso de alquiler con método `cash`; alternativa B verifica que cash quede fuera y que exista un reporte de conciliación. Los depósitos solo se mockean como garantía separada si la API externa soporta ese concepto.
 
 ## Estado
 

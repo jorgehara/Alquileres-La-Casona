@@ -259,6 +259,11 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /tenantBankAccounts/{ownerScope} {
+      allow read: if isTenant() && propertyOwnerScopeById(ownPropertyId()) == ownerScope;
+      allow write: if false;
+    }
+
     match /settings/{settingId} {
       allow read: if isAdmin()
         || (isSignedIn() && settingId == "bootstrap");

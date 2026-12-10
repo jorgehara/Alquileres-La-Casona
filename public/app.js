@@ -4063,13 +4063,7 @@ function subscribeTenantData() {
   }
 
   let unsubscribeUtilityBills = null;
-
-  state.unsubscribers.push(
-    onSnapshot(doc(db, "settings", "bankAccounts"), (snapshot) => {
-      state.bankAccounts = snapshot.exists() ? snapshot.data() : null;
-      renderTenantPortal();
-    }),
-  );
+  let unsubscribeTenantBankAccounts = null;
 
   state.unsubscribers.push(
     onSnapshot(doc(db, "tenants", tenantId), async (snapshot) => {
@@ -4090,8 +4084,23 @@ function subscribeTenantData() {
         unsubscribeUtilityBills();
         unsubscribeUtilityBills = null;
       }
+      if (unsubscribeTenantBankAccounts) {
+        unsubscribeTenantBankAccounts();
+        unsubscribeTenantBankAccounts = null;
+      }
 
       if (state.currentProperty) {
+        const ownerScope = normalizeOwnerScope(state.currentProperty.ownerScope);
+        unsubscribeTenantBankAccounts = onSnapshot(
+          doc(db, "tenantBankAccounts", ownerScope),
+          (bankSnapshot) => {
+            state.bankAccounts = bankSnapshot.exists()
+              ? { block_1: bankSnapshot.data() }
+              : null;
+            renderTenantPortal();
+          },
+        );
+
         const allowedGroups = resolveTenantUtilityBillingGroups(
           state.currentProperty,
         );
@@ -4111,6 +4120,7 @@ function subscribeTenantData() {
         }
       } else {
         state.utilityBills = [];
+        state.bankAccounts = null;
       }
 
       renderTenantPortal();

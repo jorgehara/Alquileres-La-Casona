@@ -31,6 +31,20 @@ Documento de preparación. No rota, revoca ni modifica credenciales productivas 
 4. Se verifica el resultado observable: autenticación, webhook, email, SMS, WhatsApp, Claude o sync financiero según corresponda.
 5. Se registra fecha, proveedor, identificador no sensible, responsable y resultado; no se registra el secreto.
 
+### Fichas ejecutables SEC-001
+
+| Orden | Servicio/credencial | Responsable | Acción | Sustitución | Verificación | Revocación/riesgo |
+|---|---|---|---|---|---|---|
+| 1 | Firebase/gcloud/service accounts | Propietario + administrador Firebase | Identificar cuentas activas y archivos locales; retirar copias expuestas | Nueva identidad de mínimo privilegio en Secret Manager/Firebase | Login/deploy en staging y lectura de logs sin valores | Revocar anterior después de prueba; puede bloquear deploy |
+| 2 | Mercado Pago token/webhook secret | Propietario en Mercado Pago | Emitir credenciales nuevas y actualizar configuración autorizada | Configuración segura del entorno | Webhook/checkout sintético en staging | Revocar anterior después de recepción validada; puede cortar pagos |
+| 3 | SMTP user/password | Propietario + proveedor de correo | Cambiar password/app-password | Secret manager/env seguro | Envío de prueba a buzón sintético | Revocar anterior; recibos email pueden quedar pendientes |
+| 4 | Twilio SID/token/origen | Propietario en Twilio | Rotar token y validar origen | Secret manager/env seguro | SMS de prueba a número autorizado | Revocar anterior; SMS fallback se interrumpe |
+| 5 | WhatsApp token/IDs | Propietario Meta | Rotar token con permisos mínimos | Secret manager/env seguro | Mensaje de prueba autorizado | Revocar anterior; avisos WhatsApp se interrumpen |
+| 6 | Claude API key | Propietario Anthropic | Revocar y emitir key limitada | Secret manager/env seguro | Llamada de staging con límite | Revocar anterior; funciones IA fallan hasta actualizar |
+| 7 | Financial bot secret | Propietario del bot + Codex configura sin ver valor | Rotar en ambos extremos | Secret manager/env seguro | Mock/staging `syncRentalPayment` | Revocar anterior; sync queda en error hasta coordinar |
+
+Cada ficha requiere autorización específica, registro de identificador no sensible y resultado. No se copia ningún valor secreto en chat, commits, reportes o logs.
+
 ### Decisión requerida al propietario
 
 Autorizar por separado: (a) inventario/contención, (b) rotación por proveedor, (c) despliegue de configuración nueva, y (d) verificación post-rotación. La rotación puede interrumpir el servicio indicado hasta completar ambos extremos.
