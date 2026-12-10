@@ -1,0 +1,17 @@
+{
+  "generatedAt": "2026-12-10T14:45:56.548Z",
+  "projectId": "demo-alquileres-la-casona",
+  "syntheticOnly": true,
+  "policy": {
+    "cashRent": "manual_reconciliation_until_receiver_contract_confirmed",
+    "deposits": "separate_non_rent_concept"
+  },
+  "cashRent": [],
+  "otherPayments": [],
+  "deposits": [],
+  "counts": {
+    "payments": 0,
+    "cashRent": 0,
+    "deposits": 0
+  }
+}
