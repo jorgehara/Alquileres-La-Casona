@@ -60,3 +60,15 @@ test("the summary uses the active-only charges and tenants", () => {
   assert.match(summary, /getScopedActiveCharges\(\)/);
   assert.doesNotMatch(summary, /const scopedCharges = getScopedCharges\(\)/);
 });
+
+test("the cash form suggests the amount due on the chosen payment date", () => {
+  const start = source.indexOf("function computeCashAmountDue(");
+  assert.notEqual(start, -1, "computeCashAmountDue must exist");
+  const end = source.indexOf("\nfunction ", start + 10);
+  const { computeCashAmountDue } = vm.runInNewContext(`${source.slice(start, end)}\n({ computeCashAmountDue })`, {});
+  const charge = { subtotal: 1000, total: 1050, dueDate: "2026-12-10", lateFeeDailyRate: 0.01 };
+  assert.equal(computeCashAmountDue(charge, "2026-12-08"), 1000);
+  assert.equal(computeCashAmountDue(charge, "2026-12-10"), 1000);
+  assert.equal(computeCashAmountDue(charge, "2026-12-12"), 1020);
+  assert.equal(computeCashAmountDue({ total: 777 }, "2026-12-12"), 777);
+});

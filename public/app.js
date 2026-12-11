@@ -1975,6 +1975,7 @@ function ensureCashPaymentSection() {
     syncCashPaymentAmount,
   );
   elements.cashPaymentForm?.addEventListener("submit", handleCashPaymentSubmit);
+  elements.cashPaymentDate?.addEventListener("change", syncCashPaymentAmount);
   if (elements.cashPaymentDate && !elements.cashPaymentDate.value) {
     elements.cashPaymentDate.value = new Date().toISOString().slice(0, 10);
   }
@@ -2009,18 +2010,43 @@ function renderCashPaymentCharges() {
     ? charges
         .map(
           (charge) =>
-            `<option value="${charge.id}" data-total="${Number(charge.total || 0)}">${charge.period || "Sin período"} - ${formatCurrency(charge.total || 0)} (${charge.status === "overdue" ? "vencida" : "pendiente"})</option>`,
+            `<option value="${charge.id}" data-total="${Number(charge.total || 0)}" data-subtotal="${Number(charge.subtotal || 0)}" data-due-date="${charge.dueDate || ""}" data-rate="${Number(charge.lateFeeDailyRate || 0)}">${chargeMonthKey(charge.period) || "Sin período"} - ${formatCurrency(charge.total || 0)} (${charge.status === "overdue" ? "vencida" : "pendiente"})</option>`,
         )
         .join("")
     : `<option value="">No hay obligaciones pendientes</option>`;
   syncCashPaymentAmount();
 }
 
+// Same rule as the backend: the amount due is the one on the payment date.
+function computeCashAmountDue(charge, effectivePaidAt) {
+  const subtotal = Number(charge.subtotal || 0);
+  const dueDate = String(charge.dueDate || "");
+  if (!(subtotal > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
+    return Number(charge.total || 0);
+  }
+  const rate = Number(charge.lateFeeDailyRate || 0);
+  const daysLate = Math.max(
+    0,
+    Math.floor((Date.parse(effectivePaidAt) - Date.parse(dueDate)) / 86400000),
+  );
+  const fee = Math.round(subtotal * rate * daysLate * 100) / 100;
+  return Math.round((subtotal + fee) * 100) / 100;
+}
+
 function syncCashPaymentAmount() {
   const selected = elements.cashPaymentChargeSelect?.selectedOptions?.[0];
-  if (elements.cashPaymentAmount && selected?.dataset.total) {
-    elements.cashPaymentAmount.value = selected.dataset.total;
+  if (!elements.cashPaymentAmount || !selected?.dataset.total) {
+    return;
   }
+  elements.cashPaymentAmount.value = computeCashAmountDue(
+    {
+      subtotal: selected.dataset.subtotal,
+      dueDate: selected.dataset.dueDate,
+      lateFeeDailyRate: selected.dataset.rate,
+      total: selected.dataset.total,
+    },
+    elements.cashPaymentDate?.value || new Date().toISOString().slice(0, 10),
+  );
 }
 
 async function handleCashPaymentSubmit(event) {

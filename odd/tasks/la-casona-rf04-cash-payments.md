@@ -26,3 +26,6 @@ Mode: isolated local implementation only; no production, push, or deployment.
 
 L1: "La primera funcionalidad autorizada es RF-04: registro administrativo de pagos en efectivo con emisión de recibos."
 L2: Implementation is confined to the new worktree `../Alquileres-La-Casona-rf04`.
+
+## Port notes (2026-12-11)
+Ported from the ChatGPT branch (commit 31ce0fd plus the competing-payment guard of cf4daea). Not ported: its receipt rework and transfer/contingency transaction guards (cf4daea), and its current-month period change (668f6d1), which conflicts with the due-month labels. Changed here: the amount due is computed on the effective payment date (late fee waived when paid on time, fee up to the payment date when late), the charge total is stored equal to the payment, and the form suggests that amount. Open: a cash registration can race with a transfer approval on the same charge because transfer approval has no transaction.
