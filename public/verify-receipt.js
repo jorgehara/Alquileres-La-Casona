@@ -3,6 +3,14 @@ const codeInput = document.querySelector("#receipt-verify-code");
 const message = document.querySelector("#receipt-verify-message");
 const result = document.querySelector("#receipt-verify-result");
 
+// receipt.period is the accrual month; the payment belongs to the following month.
+function collectionMonthKey(period) {
+  const match = /^(\d{4})-(\d{2})$/.exec(String(period).trim());
+  if (!match) return String(period);
+  const shifted = new Date(Number(match[1]), Number(match[2]), 1);
+  return `${shifted.getFullYear()}-${String(shifted.getMonth() + 1).padStart(2, "0")}`;
+}
+
 const codeFromUrl = new URLSearchParams(window.location.search).get("code") || "";
 if (codeFromUrl) {
   codeInput.value = codeFromUrl;
@@ -46,7 +54,7 @@ async function verifyReceipt(rawCode) {
         <p><strong>Inquilino:</strong> ${receipt.tenantName || "No informado"}</p>
         <p><strong>Unidad:</strong> ${receipt.apartmentLabel || "No informada"}</p>
         <p><strong>Monto:</strong> ${formatCurrency(receipt.amount || 0)}</p>
-        <p><strong>Período:</strong> ${receipt.period || "No informado"}</p>
+        <p><strong>Período:</strong> ${receipt.period ? collectionMonthKey(receipt.period) : "No informado"}</p>
         <p><strong>Fecha de emisión:</strong> ${formatDateTime(receipt.issuedAt)}</p>
         <p><strong>Fecha de pago:</strong> ${formatDateTime(receipt.effectivePaidAt)}</p>
         <p><strong>Payment ID:</strong> ${receipt.paymentId || "No informado"}</p>

@@ -13,7 +13,7 @@ import {
   webAppUrl
 } from "../config.js";
 import { assertOwnerScopeAccess, requireRole } from "../lib/auth.js";
-import { nowIso, randomToken } from "../lib/utils.js";
+import { collectionMonthOf, nowIso, randomToken } from "../lib/utils.js";
 
 type ReceiptStatus = "generated" | "sent" | "send_error" | "resent";
 type ReceiptGenerationMode = {
@@ -1213,7 +1213,7 @@ function formatPeriod(period: string) {
     return period;
   }
 
-  const [year, month] = period.split("-");
+  const [year, month] = collectionMonthOf(period).split("-");
   const date = new Date(`${year}-${month}-01T00:00:00`);
   return new Intl.DateTimeFormat("es-AR", {
     month: "long",

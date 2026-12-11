@@ -12,7 +12,7 @@ import {
   requireRole,
   requireTenantOwner,
 } from "../lib/auth.js";
-import { nowIso } from "../lib/utils.js";
+import { collectionMonthOf, nowIso } from "../lib/utils.js";
 import { resolvePaidChargeTotals } from "../lib/chargeState.js";
 import { analyzeStoredReceipt } from "./documents.js";
 import { generateAndSendPaymentReceiptInternal } from "./receipts.js";
@@ -623,7 +623,7 @@ export const createMercadoPagoCheckout = onCall(async (request) => {
     items: [
       {
         id: data.chargeId,
-        title: `Alquiler ${chargeData.period ?? ""}`.trim(),
+        title: `Alquiler ${collectionMonthOf(String(chargeData.period ?? ""))}`.trim(),
         quantity: 1,
         currency_id: "ARS",
         unit_price: checkoutAmount,

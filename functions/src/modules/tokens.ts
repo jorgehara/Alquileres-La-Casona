@@ -1,7 +1,7 @@
 import { onCall, onRequest, HttpsError } from "firebase-functions/https";
 import { db, storage } from "../firebase.js";
 import { requireRole } from "../lib/auth.js";
-import { nowIso, randomToken } from "../lib/utils.js";
+import { collectionMonthOf, nowIso, randomToken } from "../lib/utils.js";
 import {
   backendBaseUrl,
   mercadoPagoAccessToken,
@@ -231,7 +231,7 @@ export const createCheckoutFromPaymentAccessToken = onRequest(
       items: [
         {
           id: chargeDoc.id,
-          title: `Alquiler ${charge.period ?? ""}`.trim(),
+          title: `Alquiler ${collectionMonthOf(String(charge.period ?? ""))}`.trim(),
           quantity: 1,
           currency_id: "ARS",
           unit_price: Number(charge.total ?? 0),

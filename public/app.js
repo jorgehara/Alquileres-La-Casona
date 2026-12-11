@@ -2426,7 +2426,7 @@ async function maybeRenderTokenPortal() {
         <div class="token-summary">
           <div class="token-summary-head">
             <div>
-              <p class="section-label">${charge.period || "Sin período"}</p>
+              <p class="section-label">${chargeMonthKey(charge.period) || "Sin período"}</p>
               <h3>Total ${formatCurrency(totalAmount)}</h3>
             </div>
             <span class="status ${chargeVisualStatus.className}">${chargeVisualStatus.label}</span>
@@ -4764,7 +4764,7 @@ async function handleMessageSubmit(event) {
     `Destinatario: ${tenant?.fullName || "Inquilino"}`,
     `Canal: ${humanizeMessageChannel(channel)}`,
     `Plantilla: ${humanizeMessageType(template)}`,
-    relatedCharge?.period ? `Período asociado: ${relatedCharge.period}` : "",
+    relatedCharge?.period ? `Período asociado: ${chargeMonthKey(relatedCharge.period)}` : "",
     "",
     "Mensaje final:",
     body,
@@ -5208,7 +5208,7 @@ async function openAdminReceiptUploadModal(tenantId, options = {}) {
     ...openCharges.map((charge) => {
       const option = document.createElement("option");
       option.value = charge.id;
-      option.textContent = `${formatPeriodLabel(charge.period)} · ${formatCurrency(charge.total || 0)} · ${humanizeChargeStatus(charge.status)}`;
+      option.textContent = `${formatPeriodLabel(chargeMonthKey(charge.period))} · ${formatCurrency(charge.total || 0)} · ${humanizeChargeStatus(charge.status)}`;
       return option;
     }),
   );
@@ -5325,7 +5325,7 @@ function openHistoryModal(tenantId) {
               <div>
                 <h4>${formatCurrency(payment.amountReported ?? payment.amountConfirmed ?? 0)}</h4>
                 <p>${humanizePaymentMethod(payment.method)} - ${humanizePaymentStatus(payment.status)}</p>
-                <p>Período: ${charge?.period || "Sin período"}</p>
+                <p>Período: ${chargeMonthKey(charge?.period) || "Sin período"}</p>
                 ${approvalDate ? `<p>Fecha de pago: ${formatDateTime(approvalDate)}</p>` : ""}
                 <p>${payment.reviewNotes || "Sin observaciones."}</p>
                 <p>Comprobante del inquilino: ${paymentReceipts.length ? `${paymentReceipts.length} archivo(s)` : "No enviado"}</p>
@@ -5724,7 +5724,7 @@ async function handlePaymentReviewAction(event) {
         "",
         `Inquilino: ${tenant?.fullName || "Sin nombre"}`,
         `Unidad: ${property?.name || "Sin unidad"}`,
-        `Período: ${charge?.period || "Sin período"}`,
+        `Período: ${chargeMonthKey(charge?.period) || "Sin período"}`,
         `Monto: ${formatCurrency(payment.amountReported ?? payment.amountConfirmed ?? 0)}`,
         `Comprobantes adjuntos: ${attachedReceipts.length}`,
         "",
@@ -5820,7 +5820,7 @@ async function handlePaymentReviewAction(event) {
         "",
         `Inquilino: ${tenant?.fullName || "Sin nombre"}`,
         `Unidad: ${property?.name || "Sin unidad"}`,
-        `Período: ${charge?.period || "Sin período"}`,
+        `Período: ${chargeMonthKey(charge?.period) || "Sin período"}`,
         `Monto: ${formatCurrency(payment.amountReported ?? payment.amountConfirmed ?? 0)}`,
         `Fecha de envío: ${formatDateTime(resolveDisplayDate(payment.createdAt || payment.reportedAt))}`,
         `Medio de pago: ${humanizePaymentMethod(payment.method)}`,
@@ -6249,6 +6249,12 @@ function renderTenantEditPropertyOptions(tenantId, currentPropertyId) {
     options || `<option value="">Sin propiedades disponibles</option>`;
 }
 
+// charge.period is the accrual month; tenants pay it from day 1 to 10 of the
+// next month, so every month shown to the user is the following one.
+function chargeMonthKey(period) {
+  return addMonthsToPeriod(period, 1);
+}
+
 function formatPeriodLabel(period) {
   if (!period) {
     return "Sin período";
@@ -6321,7 +6327,7 @@ function sumChargeTotals(charges, statuses) {
 
 function countReceiptsForPeriod(rentReceipts, currentPeriod) {
   return rentReceipts.filter(
-    (receipt) => String(receipt.period || "") === currentPeriod,
+    (receipt) => chargeMonthKey(receipt.period) === currentPeriod,
   ).length;
 }
 
@@ -6403,7 +6409,7 @@ function renderSummary() {
   const scopedRentReceipts = getScopedRentReceipts();
   const summaryPeriod = resolveSummaryPeriod(scopedCharges);
   const summaryCharges = scopedCharges.filter(
-    (charge) => String(charge.period || "") === summaryPeriod,
+    (charge) => chargeMonthKey(charge.period) === summaryPeriod,
   );
   const reportCharges = summaryCharges.length ? summaryCharges : scopedCharges;
   const monthlyConfirmedPayments = uniqueConfirmedPayments(
@@ -6470,7 +6476,7 @@ function renderSummary() {
               <article class="table-row">
                 <div>
                   <strong>${property?.name || "Unidad"} - ${tenant?.fullName || "Sin inquilino"}</strong>
-                  <p>${formatPeriodLabel(charge.period)}${isSuperadminRole() ? ` · ${normalizeOwnerLabel(ownerScope)}` : ""}</p>
+                  <p>${formatPeriodLabel(chargeMonthKey(charge.period))}${isSuperadminRole() ? ` · ${normalizeOwnerLabel(ownerScope)}` : ""}</p>
                 </div>
                 <div>
                   <strong>${formatCurrency(charge.total ?? 0)}</strong>
@@ -6488,7 +6494,7 @@ function renderSummary() {
       .map((ownerScope) => {
         const snapshot = ownerSnapshots[ownerScope];
         const periodCharges = snapshot.charges.filter(
-          (charge) => String(charge.period || "") === summaryPeriod,
+          (charge) => chargeMonthKey(charge.period) === summaryPeriod,
         );
         const ownerCollected = sumPaymentTotals(
           uniqueConfirmedPayments(
@@ -6673,7 +6679,7 @@ function renderSummaryReports(
       .map((ownerScope) => {
         const snapshot = snapshots[ownerScope];
         const periodCharges = snapshot.charges.filter(
-          (charge) => String(charge.period || "") === currentPeriod,
+          (charge) => chargeMonthKey(charge.period) === currentPeriod,
         );
         const ownerCollected = sumPaymentTotals(
           uniqueConfirmedPayments(
@@ -6752,7 +6758,7 @@ function renderSummaryReports(
               <article class="table-row">
                 <div>
                   <strong>${tenant?.fullName || "Sin inquilino"}</strong>
-                  <p>${property?.name || "Unidad"} - ${formatPeriodLabel(charge.period)}${isSuperadminRole() ? ` · ${normalizeOwnerLabel(ownerScope)}` : ""}</p>
+                  <p>${property?.name || "Unidad"} - ${formatPeriodLabel(chargeMonthKey(charge.period))}${isSuperadminRole() ? ` · ${normalizeOwnerLabel(ownerScope)}` : ""}</p>
                 </div>
                 <div>
                   <strong>${formatCurrency(charge.total ?? 0)}</strong>
@@ -7374,7 +7380,7 @@ function renderCharges() {
               >
                 <span class="charge-card-trigger-copy">
                   <strong>${property?.name || "Unidad"} - ${tenant?.fullName || "Sin inquilino"}</strong>
-                  <small>${formatPeriodLabel(charge.period)} · Vence ${formatDate(charge.dueDate)}</small>
+                  <small>${formatPeriodLabel(chargeMonthKey(charge.period))} · Vence ${formatDate(charge.dueDate)}</small>
                 </span>
                 <span class="charge-card-trigger-side">
                   <span class="status ${visualStatus.className}">${visualStatus.label}</span>
@@ -7384,7 +7390,7 @@ function renderCharges() {
               <div id="${cardId}" class="collapsible-content hidden">
                 <div class="charge-card-body">
                   <div class="charge-main">
-                    <p class="section-label">${charge.period}</p>
+                    <p class="section-label">${chargeMonthKey(charge.period)}</p>
                     <h4>${property?.name || "Unidad"} - ${tenant?.fullName || "Sin inquilino"}</h4>
                     <p>Vence ${formatDate(charge.dueDate)}</p>
                     <div class="charge-tags">
@@ -7530,7 +7536,7 @@ function renderChargePeriods() {
           aria-controls="${periodPanelId}"
         >
           <span class="charge-period-trigger-copy">
-            <strong>${formatPeriodLabel(period)}</strong>
+            <strong>${formatPeriodLabel(chargeMonthKey(period))}</strong>
             <small>${receipts.length} recibo${receipts.length === 1 ? "" : "s"} generado${receipts.length === 1 ? "" : "s"}</small>
           </span>
           <span class="charge-period-trigger-side">
@@ -7671,7 +7677,7 @@ async function handleRentReceiptDownloadRequest(mode, period = "") {
     return;
   }
 
-  const scopeCopy = period ? ` de ${formatPeriodLabel(period)}` : "";
+  const scopeCopy = period ? ` de ${formatPeriodLabel(chargeMonthKey(period))}` : "";
   try {
     setMessage(
       `Preparando archivo ZIP con ${receipts.length} recibo${receipts.length === 1 ? "" : "s"}${scopeCopy}...`,
@@ -8768,7 +8774,7 @@ function renderAdminPaymentReview() {
                 }
                 <h4>${tenant?.fullName || "Inquilino"} · ${property?.name || "Unidad"}</h4>
                 <div class="comprobante-meta-grid">
-                  <p><strong>Período</strong><span>${charge?.period || "Sin período"}</span></p>
+                  <p><strong>Período</strong><span>${chargeMonthKey(charge?.period) || "Sin período"}</span></p>
                   <p><strong>Monto informado</strong><span>${formatCurrency(payment.amountReported ?? payment.amountConfirmed ?? 0)}</span></p>
                   <p><strong>Medio de pago</strong><span>${humanizePaymentMethod(payment.method)}</span></p>
                   <p><strong>Fecha de envío</strong><span>${formatDateTime(resolveDisplayDate(payment.createdAt || payment.reportedAt))}</span></p>
@@ -9231,7 +9237,7 @@ function renderTenantPortal() {
     ? `
         <article class="entity-card charge-card">
           <div class="charge-main">
-            <p class="section-label">${currentCharge.period}</p>
+            <p class="section-label">${chargeMonthKey(currentCharge.period)}</p>
             <h4>Total actual ${formatCurrency(currentCharge.total ?? 0)}</h4>
             <p>Vence ${formatDate(currentCharge.dueDate)}</p>
             <div class="charge-tags">
@@ -9345,7 +9351,7 @@ function renderTenantPortal() {
     ? tenantActionableCharges
         .map(
           (charge) =>
-            `<option value="${charge.id}">${charge.period} - ${formatCurrency(charge.total ?? 0)}</option>`,
+            `<option value="${charge.id}">${chargeMonthKey(charge.period)} - ${formatCurrency(charge.total ?? 0)}</option>`,
         )
         .join("")
     : `<option value="">No hay cobros disponibles</option>`;
@@ -9417,7 +9423,7 @@ function renderTenantPortal() {
           <article class="entity-card tenant-doc-card">
             <div>
               <div class="comprobante-status-row">
-                <p class="section-label">${formatPeriod(receipt.period || "")}</p>
+                <p class="section-label">${formatPeriod(chargeMonthKey(receipt.period || ""))}</p>
                 <span class="status ${rentReceiptStatusTone(receipt.status, receipt.emailStatus)}">${humanizeRentReceiptStatus(receipt.status)}</span>
               </div>
               <h4>${receipt.receiptNumber || "Recibo emitido"}</h4>

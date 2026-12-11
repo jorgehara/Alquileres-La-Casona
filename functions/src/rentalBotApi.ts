@@ -4,6 +4,7 @@ import { financialBotApiSecret } from "./config.js";
 import { db } from "./firebase.js";
 import { normalizeOwnerScope, transferBlockToOwnerScope } from "./lib/auth.js";
 import { deriveChargeState } from "./lib/chargeState.js";
+import { collectionMonthOf } from "./lib/utils.js";
 import { sendTenantNotification } from "./modules/notifications.js";
 
 type OwnerScope = "all" | "enzo" | "ivo";
@@ -99,7 +100,7 @@ app.post("/tenantStatus", async (request, response) => {
       whatsappMessage: [
         `${String(tenant.fullName ?? tenant.name ?? "Inquilino")} - ${String(property?.name ?? "Unidad")}`,
         current
-          ? `Período: ${String(current.period ?? "sin período")}`
+          ? `Período: ${current.period ? collectionMonthOf(String(current.period)) : "sin período"}`
           : "Sin cobros registrados.",
         current
           ? `Estado: ${humanizeChargeStatus(current.derivedChargeState.statusLabel ?? current.status)}`

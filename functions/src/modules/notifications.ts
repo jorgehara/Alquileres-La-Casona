@@ -16,7 +16,12 @@ import {
   smtpPass,
   emailFrom,
 } from "../config.js";
-import { nowIso, randomToken, rentalPeriod } from "../lib/utils.js";
+import {
+  collectionMonthOf,
+  nowIso,
+  randomToken,
+  rentalPeriod,
+} from "../lib/utils.js";
 import { DEPARTMENT_COMMON_EXPENSES } from "../lib/constants.js";
 import { deriveChargeState } from "../lib/chargeState.js";
 
@@ -856,7 +861,7 @@ function buildEmailSubject(type: string, chargeContext?: ChargeContext | null) {
     return baseSubject;
   }
 
-  return `${baseSubject} - ${chargeContext.period}`;
+  return `${baseSubject} - ${collectionMonthOf(chargeContext.period)}`;
 }
 
 function buildBaseEmailSubject(type: string) {
@@ -909,7 +914,7 @@ function buildEmailText(input: {
   if (input.chargeContext) {
     lines.push(
       "",
-      `Periodo: ${input.chargeContext.period}`,
+      `Periodo: ${collectionMonthOf(input.chargeContext.period)}`,
       `Alquiler: ${formatCurrency(input.chargeContext.rentAmount)}`,
       ...(input.chargeContext.expenseAmount > 0
         ? [`Expensas: ${formatCurrency(input.chargeContext.expenseAmount)}`]
@@ -964,7 +969,7 @@ function buildEmailHtml(input: {
     ? `
       <div style="margin-top:28px;padding:24px;border-radius:20px;background:#ffffff;border:1px solid ${accent.border};">
         <p style="margin:0 0 10px;font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:#6b7f73;font-weight:700;">Estado del alquiler</p>
-        <h2 style="margin:0 0 12px;font-size:28px;line-height:1;color:#17352a;">${escapeHtml(input.chargeContext.period)}</h2>
+        <h2 style="margin:0 0 12px;font-size:28px;line-height:1;color:#17352a;">${escapeHtml(collectionMonthOf(input.chargeContext.period))}</h2>
         <div style="display:grid;gap:10px;margin-top:18px;">
           ${buildStatRow("Alquiler", formatCurrency(input.chargeContext.rentAmount))}
           ${input.chargeContext.expenseAmount > 0 ? buildStatRow("Expensas", formatCurrency(input.chargeContext.expenseAmount)) : ""}
@@ -1560,7 +1565,7 @@ function buildPortalReminderEmailText(input: {
     "4. Adjuntá la imagen o archivo del pago realizado.",
     "5. Confirmá el envío para revisión administrativa.",
     "",
-    `Período: ${input.chargeContext.period}`,
+    `Período: ${collectionMonthOf(input.chargeContext.period)}`,
     `Alquiler: ${formatCurrency(input.chargeContext.rentAmount)}`,
     ...(input.chargeContext.expenseAmount > 0
       ? [`Expensas: ${formatCurrency(input.chargeContext.expenseAmount)}`]
@@ -1614,7 +1619,7 @@ function buildPortalReminderEmailHtml(input: {
 
           <div style="margin-top:28px;padding:24px;border-radius:20px;background:#ffffff;border:1px solid ${accent.border};">
             <p style="margin:0 0 10px;font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:#6b7f73;font-weight:700;">Estado del período</p>
-            <h2 style="margin:0 0 12px;font-size:28px;line-height:1;color:#17352a;">${escapeHtml(input.chargeContext.period)}</h2>
+            <h2 style="margin:0 0 12px;font-size:28px;line-height:1;color:#17352a;">${escapeHtml(collectionMonthOf(input.chargeContext.period))}</h2>
             <div style="display:grid;gap:10px;margin-top:18px;">
               ${buildStatRow("Alquiler", formatCurrency(input.chargeContext.rentAmount))}
               ${input.chargeContext.expenseAmount > 0 ? buildStatRow("Expensas", formatCurrency(input.chargeContext.expenseAmount)) : ""}
