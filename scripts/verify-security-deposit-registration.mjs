@@ -1,0 +1,159 @@
+// Run with: node --test scripts/verify-security-deposit-registration.mjs
+// Transpiles only the deposit module and runs it against an in-memory database:
+// no Firebase initialization, credentials or network access.
+import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import vm from "node:vm";
+import test from "node:test";
+
+const root = new URL("../", import.meta.url);
+const require = createRequire(new URL("functions/package.json", root));
+const ts = require("typescript");
+const source = readFileSync(new URL("functions/src/modules/securityDeposits.ts", root), "utf8")
+  .replace(/^import[\s\S]*?;$/gm, "")
+  .replace(/^export /gm, "");
+const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+
+class HttpsError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+function setup({ pdfFails = false, tenantPropertyId = "property-1" } = {}) {
+  const store = new Map();
+  let autoId = 0;
+  const ref = (name, id) => ({
+    id,
+    path: `${name}/${id}`,
+    get: async () => ({ exists: store.has(`${name}/${id}`), id, data: () => store.get(`${name}/${id}`), get: (k) => store.get(`${name}/${id}`)?.[k] }),
+    create: async (value) => {
+      if (store.has(`${name}/${id}`)) throw new Error("already exists");
+      store.set(`${name}/${id}`, value);
+    },
+    set: async (value) => store.set(`${name}/${id}`, { ...(store.get(`${name}/${id}`) ?? {}), ...value }),
+  });
+  store.set("tenants/tenant-1", { fullName: "Ana Prueba", dni: "30111222", propertyId: tenantPropertyId });
+  store.set("properties/property-1", { name: "Departamento 1", transferBlock: "block_1" });
+  const db = {
+    collection: (name) => ({ doc: (id = `auto-${++autoId}`) => ref(name, id) }),
+    runTransaction: async (fn) =>
+      fn({
+        get: (r) => r.get(),
+        create: (r, value) => {
+          if (store.has(r.path)) throw new Error("already exists");
+          store.set(r.path, value);
+        },
+      }),
+  };
+  const saved = [];
+  const storage = { bucket: () => ({ name: "bucket-test", file: (path) => ({ save: async (buffer) => { saved.push(path); } }) }) };
+  class PDFDocument {
+    constructor() {
+      this.handlers = {};
+    }
+    on(event, fn) { this.handlers[event] = fn; return this; }
+    fontSize() { return this; }
+    text() { return this; }
+    moveDown() { return this; }
+    end() {
+      if (pdfFails) return this.handlers.error?.(new Error("pdf failure"));
+      this.handlers.data?.(Buffer.from("%PDF"));
+      this.handlers.end?.();
+      return this;
+    }
+  }
+  const scopeChecks = [];
+  const context = vm.createContext({
+    db, storage, HttpsError, PDFDocument, createHash, randomBytes, Buffer, Promise, Number, String, Array, Date, Error, console,
+    onCall: (fn) => fn,
+    requireRole: async () => ({ uid: "admin-1", profile: { email: "admin@example.test" } }),
+    assertOwnerScopeAccess: async (_request, propertyId) => { scopeChecks.push(propertyId); },
+    resolveOwnerForProperty: async () => ({ id: "enzo", fullName: "Enzo Locador", dni: "44086381", transferBlock: "block_1" }),
+    nowIso: () => "2026-12-11T20:00:00.000Z",
+  });
+  const registerSecurityDeposit = vm.runInContext(`${compiled}\nregisterSecurityDeposit`, context);
+  const request = (data) => ({ data, auth: { uid: "admin-1", token: { email: "admin@example.test" } } });
+  return { store, saved, scopeChecks, run: (data) => registerSecurityDeposit(request(data)) };
+}
+
+const base = {
+  tenantId: "tenant-1",
+  propertyId: "property-1",
+  amount: 400000,
+  paymentMethod: "efectivo",
+  effectiveDate: "2026-12-05",
+  note: "Primer ingreso",
+  idempotencyKey: "deposit-key-0001",
+};
+
+test("registers the deposit once, writes the audit log and generates the receipt", async () => {
+  const { store, saved, scopeChecks, run } = setup();
+  const result = await run(base);
+  assert.equal(result.ok, true);
+  assert.equal(result.receiptStatus, "generated");
+  assert.deepEqual(scopeChecks, ["property-1"]);
+  const deposits = [...store.keys()].filter((k) => k.startsWith("securityDeposits/"));
+  assert.equal(deposits.length, 1);
+  assert.equal(store.get(deposits[0]).status, "received");
+  assert.equal(store.get(deposits[0]).amount, 400000);
+  assert.ok([...store.values()].some((v) => v.action === "security_deposit.registered"));
+  assert.equal(saved.length, 1);
+});
+
+test("the receipt carries owner and tenant data and the fields the security rules need", async () => {
+  const { store, run } = setup();
+  await run(base);
+  const receipt = [...store.entries()].find(([k]) => k.startsWith("rentReceipts/securityDeposit_"))[1];
+  assert.equal(receipt.receiptType, "security_deposit");
+  assert.match(receipt.receiptNumber, /^DG-20261211-/);
+  assert.equal(receipt.ownerId, "enzo");
+  assert.equal(receipt.ownerName, "Enzo Locador");
+  assert.equal(receipt.ownerDni, "44086381");
+  assert.equal(receipt.tenantName, "Ana Prueba");
+  assert.equal(receipt.tenantDni, "30111222");
+  assert.equal(receipt.apartmentLabel, "Departamento 1");
+  assert.equal(receipt.transferBlock, "block_1");
+  assert.equal(receipt.amount, 400000);
+  assert.equal(receipt.effectivePaidAt, "2026-12-05");
+});
+
+test("replaying the same key and data does not create a second deposit", async () => {
+  const { store, run } = setup();
+  const first = await run(base);
+  const second = await run(base);
+  assert.equal(second.depositId, first.depositId);
+  assert.equal(second.receiptStatus, "already_generated");
+  assert.equal([...store.keys()].filter((k) => k.startsWith("securityDeposits/")).length, 1);
+});
+
+test("the same key with different data is rejected", async () => {
+  const { run } = setup();
+  await run(base);
+  await assert.rejects(run({ ...base, amount: 1 }), (e) => e.code === "already-exists");
+});
+
+test("invalid input is rejected and nothing is written", async () => {
+  const { store, run } = setup();
+  await assert.rejects(run({ ...base, amount: 0 }), (e) => e.code === "invalid-argument");
+  await assert.rejects(run({ ...base, effectiveDate: "05/12/2026" }), (e) => e.code === "invalid-argument");
+  assert.equal([...store.keys()].filter((k) => k.startsWith("securityDeposits/")).length, 0);
+});
+
+test("a tenant that does not belong to the unit is rejected", async () => {
+  const { store, run } = setup({ tenantPropertyId: "property-2" });
+  await assert.rejects(run(base), (e) => e.code === "failed-precondition");
+  assert.equal([...store.keys()].filter((k) => k.startsWith("securityDeposits/")).length, 0);
+});
+
+test("a receipt failure keeps the deposit and reports the receipt as pending", async () => {
+  const { store, run } = setup({ pdfFails: true });
+  const result = await run(base);
+  assert.equal(result.ok, true);
+  assert.equal(result.receiptStatus, "pending");
+  assert.equal([...store.keys()].filter((k) => k.startsWith("securityDeposits/")).length, 1);
+  assert.equal([...store.keys()].filter((k) => k.startsWith("rentReceipts/")).length, 0);
+});

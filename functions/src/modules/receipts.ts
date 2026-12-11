@@ -555,7 +555,7 @@ function createReceiptHash(input: {
   return createHash("sha256").update(payload).digest("hex");
 }
 
-async function resolveOwnerForProperty(propertyId: string, property: Record<string, unknown>) {
+export async function resolveOwnerForProperty(propertyId: string, property: Record<string, unknown>) {
   const transferBlock = resolveTransferBlock(property);
   const ownerId = String(property.ownerId ?? "").trim() || inferOwnerId(transferBlock);
   const ownerRef = db.collection("owners").doc(ownerId);

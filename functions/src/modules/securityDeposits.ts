@@ -4,6 +4,7 @@ import { onCall, HttpsError } from "firebase-functions/https";
 import { db, storage } from "../firebase.js";
 import { assertOwnerScopeAccess, requireRole } from "../lib/auth.js";
 import { nowIso } from "../lib/utils.js";
+import { resolveOwnerForProperty } from "./receipts.js";
 
 type DepositInput = {
   tenantId?: string;
@@ -150,9 +151,13 @@ export async function generateSecurityDepositReceipt(depositId: string) {
   ]);
   const tenant = tenantDoc.data() ?? {};
   const property = propertyDoc.data() ?? {};
+  const owner = await resolveOwnerForProperty(propertyDoc.id, property);
+  const tenantName = String(tenant.fullName ?? deposit.tenantId);
+  const tenantDni = String(tenant.dni ?? "").trim();
+  const apartmentLabel = String(property.name ?? deposit.propertyId);
   const issuedAt = nowIso();
   const receiptNumber = `DG-${issuedAt.slice(0, 10).replace(/-/g, "")}-${depositId.slice(0, 6).toUpperCase()}`;
-  const text = `RECIBO DE DEPÓSITO DE GARANTÍA\n\nLocador: ${String(property.ownerName ?? property.ownerId ?? "La Casona")}\nInquilino: ${String(tenant.fullName ?? deposit.tenantId)}\nUnidad: ${String(property.name ?? deposit.propertyId)}\nMonto: ARS ${Number(deposit.amount).toFixed(2)}\nMedio de pago: ${deposit.paymentMethod}\nFecha efectiva: ${deposit.effectiveDate}\nNota: ${deposit.note ?? ""}\nN.º ${receiptNumber}`;
+  const text = `RECIBO DE DEPÓSITO DE GARANTÍA\n\nLocador: ${owner.fullName} (DNI ${owner.dni})\nInquilino: ${tenantName}${tenantDni ? ` (DNI ${tenantDni})` : ""}\nUnidad: ${apartmentLabel}\nMonto: ARS ${Number(deposit.amount).toFixed(2)}\nMedio de pago: ${deposit.paymentMethod}\nFecha efectiva: ${deposit.effectiveDate}\nNota: ${deposit.note ?? ""}\nN.º ${receiptNumber}`;
   const pdf = await makePdf(text);
   const path = `security-deposit-receipts/${deposit.tenantId}/${receiptRef.id}.pdf`;
   const token = randomBytes(24).toString("hex");
@@ -170,6 +175,14 @@ export async function generateSecurityDepositReceipt(depositId: string) {
     depositId,
     tenantId: deposit.tenantId,
     propertyId: deposit.propertyId,
+    apartmentId: deposit.propertyId,
+    ownerId: owner.id,
+    ownerName: owner.fullName,
+    ownerDni: owner.dni,
+    transferBlock: owner.transferBlock,
+    tenantName,
+    tenantDni,
+    apartmentLabel,
     amount: deposit.amount,
     currency: "ARS",
     paymentMethod: deposit.paymentMethod,

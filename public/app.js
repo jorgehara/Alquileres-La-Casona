@@ -9605,7 +9605,7 @@ function renderTenantPortal() {
           <article class="entity-card tenant-doc-card">
             <div>
               <div class="comprobante-status-row">
-                <p class="section-label">${formatPeriod(chargeMonthKey(receipt.period || ""))}</p>
+                <p class="section-label">${receipt.receiptType === "security_deposit" ? "Depósito de garantía" : formatPeriod(chargeMonthKey(receipt.period || ""))}</p>
                 <span class="status ${rentReceiptStatusTone(receipt.status, receipt.emailStatus)}">${humanizeRentReceiptStatus(receipt.status)}</span>
               </div>
               <h4>${receipt.receiptNumber || "Recibo emitido"}</h4>
