@@ -13,6 +13,7 @@ import {
   requireTenantOwner,
 } from "../lib/auth.js";
 import { nowIso } from "../lib/utils.js";
+import { resolvePaidChargeTotals } from "../lib/chargeState.js";
 import { analyzeStoredReceipt } from "./documents.js";
 import { generateAndSendPaymentReceiptInternal } from "./receipts.js";
 import { sendTenantNotification } from "./notifications.js";
@@ -291,16 +292,24 @@ export const approveTransferPayment = onCall(async (request) => {
       { merge: true },
     );
 
+  const paidAt = String(paymentData.reportedPaidAt ?? "").trim() || nowIso();
+  const { total, lateFeeAmount } = resolvePaidChargeTotals({
+    subtotal: Number(chargeData.subtotal ?? chargeData.total ?? 0),
+    amountConfirmed: Number(data.amountConfirmed),
+    paidAt,
+    dueDate: String(chargeData.dueDate ?? "").trim(),
+  });
+
   await db
     .collection("charges")
     .doc(data.chargeId)
     .set(
       {
         status: "paid",
-        paidAt: String(paymentData.reportedPaidAt ?? "").trim() || nowIso(),
+        paidAt,
         overdueDays: 0,
-        lateFeeAmount: 0,
-        total: Number(chargeData.subtotal ?? chargeData.total ?? 0),
+        lateFeeAmount,
+        total,
         updatedAt: nowIso(),
       },
       { merge: true },

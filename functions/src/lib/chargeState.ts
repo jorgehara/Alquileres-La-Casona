@@ -152,6 +152,23 @@ export function resolvePersistedOpenChargeStatus(input: {
   return derived.isOverdue ? "overdue" : "pending";
 }
 
+export function resolvePaidChargeTotals(input: {
+  subtotal: number;
+  amountConfirmed: number;
+  paidAt: string;
+  dueDate: string;
+}) {
+  const subtotal = Number(input.subtotal) || 0;
+  const confirmed = Number(input.amountConfirmed) || 0;
+  const total = Math.max(subtotal, confirmed);
+  const paidLate =
+    Boolean(input.dueDate) && input.paidAt.slice(0, 10) > input.dueDate;
+  const lateFeeAmount = paidLate
+    ? Math.round((total - subtotal) * 100) / 100
+    : 0;
+  return { total, lateFeeAmount };
+}
+
 export function isChargeBeforeContractStart(
   period: unknown,
   contractStartDate: unknown,
