@@ -1,6 +1,7 @@
 import { onCall, HttpsError } from "firebase-functions/https";
 import { db } from "../firebase.js";
 import { assertOwnerScopeAccess, requireRole } from "../lib/auth.js";
+import { resolveOpenChargeTotals } from "../lib/chargeState.js";
 import { nowIso } from "../lib/utils.js";
 import { generateAndSendPaymentReceiptInternal } from "./receipts.js";
 
@@ -262,10 +263,11 @@ function resolveCashAmountDue(charge: Record<string, unknown>, effectivePaidAt: 
   if (!(subtotal > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
     return { expectedAmount: Number(charge.total ?? charge.subtotal ?? 0), lateFeeAmount: 0 };
   }
-  const daysLate = Math.max(
-    0,
-    Math.floor((Date.parse(effectivePaidAt) - Date.parse(dueDate)) / 86400000),
-  );
-  const lateFeeAmount = Number.isFinite(rate) ? Math.round(subtotal * rate * daysLate * 100) / 100 : 0;
-  return { expectedAmount: Math.round((subtotal + lateFeeAmount) * 100) / 100, lateFeeAmount };
+  const { total, lateFeeAmount } = resolveOpenChargeTotals({
+    subtotal,
+    dueDate,
+    dailyRate: rate,
+    asOf: effectivePaidAt,
+  });
+  return { expectedAmount: total, lateFeeAmount };
 }

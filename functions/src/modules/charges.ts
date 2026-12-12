@@ -62,6 +62,14 @@ export const ensureTenantCurrentCharge = onCall(async (request) => {
   if (!tenantId) {
     throw new HttpsError("invalid-argument", "tenantId es obligatorio.");
   }
+  const tenantDoc = await db.collection("tenants").doc(tenantId).get();
+  if (!tenantDoc.exists) {
+    throw new HttpsError("not-found", "No existe el inquilino indicado.");
+  }
+  await assertOwnerScopeAccess(
+    request,
+    String(tenantDoc.data()?.propertyId ?? "").trim(),
+  );
   return ensureCurrentChargeForTenant(tenantId, request.auth?.uid ?? "system");
 });
 

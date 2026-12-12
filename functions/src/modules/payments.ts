@@ -13,7 +13,10 @@ import {
   requireTenantOwner,
 } from "../lib/auth.js";
 import { collectionMonthOf, nowIso } from "../lib/utils.js";
-import { resolvePaidChargeTotals } from "../lib/chargeState.js";
+import {
+  buildMercadoPagoChargeUpdates,
+  resolvePaidChargeTotals,
+} from "../lib/chargeState.js";
 import { analyzeStoredReceipt } from "./documents.js";
 import { generateAndSendPaymentReceiptInternal } from "./receipts.js";
 import { sendTenantNotification } from "./notifications.js";
@@ -220,7 +223,10 @@ export const submitContingencyTransferPayment = onCall(async (request) => {
   // A contingency approval closes the selected historical charge. Ensure the
   // tenant immediately receives the current period charge instead of being
   // left without a payment option until the monthly scheduler runs.
-  await ensureCurrentChargeForTenant(data.tenantId, actorUid);
+  const currentChargeError = await ensureCurrentChargeAfterContingency(
+    data.tenantId,
+    actorUid,
+  );
 
   await db.collection("auditLogs").add({
     action: "payment.contingency_override",
@@ -234,6 +240,7 @@ export const submitContingencyTransferPayment = onCall(async (request) => {
       receiptIds: data.receiptIds,
       contingencyPaidAt: paidAt,
       contingencyReason,
+      currentChargeError,
     },
     actorUid,
     actorEmail,
@@ -243,6 +250,36 @@ export const submitContingencyTransferPayment = onCall(async (request) => {
 
   return { ok: true, paymentId: paymentRef.id, status: "approved" };
 });
+
+// The contingency payment and its charge are already committed when this runs:
+// a failure to create the next charge must not report the approval as failed,
+// or the admin would retry an already paid charge. The monthly scheduler
+// creates the charge later; the error is kept in the audit log.
+async function ensureCurrentChargeAfterContingency(
+  tenantId: string,
+  actorUid: string,
+) {
+  try {
+    await ensureCurrentChargeForTenant(tenantId, actorUid);
+    return null;
+  } catch (error) {
+    const message = String((error as { message?: unknown })?.message ?? error);
+    console.warn(`Contingency follow-up charge failed for ${tenantId}: ${message}`);
+    return message;
+  }
+}
+
+async function markMercadoPagoChargesPaid(
+  paymentData: Record<string, unknown>,
+  confirmedAmount: number,
+) {
+  const updates = buildMercadoPagoChargeUpdates(paymentData, confirmedAmount, nowIso());
+  await Promise.all(
+    updates.map(({ chargeId, update }) =>
+      db.collection("charges").doc(chargeId).set(update, { merge: true }),
+    ),
+  );
+}
 
 export const approveTransferPayment = onCall(async (request) => {
   await requireRole(request, ["admin", "superadmin"]);
@@ -803,23 +840,9 @@ export const handleMercadoPagoWebhook = onRequest(async (request, response) => {
   );
 
   if (isApproved) {
-    const paidChargeIds =
-      Array.isArray(paymentData.chargeIds) && paymentData.chargeIds.length
-        ? paymentData.chargeIds.map(String)
-        : [String(paymentData.chargeId)];
-    await Promise.all(
-      paidChargeIds.map((chargeId) =>
-        db.collection("charges").doc(chargeId).set(
-          {
-            status: "paid",
-            paidAt: nowIso(),
-            overdueDays: 0,
-            lateFeeAmount: 0,
-            updatedAt: nowIso(),
-          },
-          { merge: true },
-        ),
-      ),
+    await markMercadoPagoChargesPaid(
+      paymentData,
+      Number(mpPayment.transaction_amount ?? paymentData.amountReported ?? 0),
     );
 
     try {
@@ -1009,17 +1032,7 @@ export const syncMercadoPagoPayment = onCall(async (request) => {
   );
 
   if (isApproved) {
-    await db.collection("charges").doc(String(paymentData.chargeId)).set(
-      {
-        status: "paid",
-        paidAt: nowIso(),
-        overdueDays: 0,
-        lateFeeAmount: 0,
-        total: confirmedAmount,
-        updatedAt: nowIso(),
-      },
-      { merge: true },
-    );
+    await markMercadoPagoChargesPaid(paymentData, confirmedAmount);
 
     try {
       const receiptResult = await generateAndSendPaymentReceiptInternal(
@@ -1149,17 +1162,7 @@ export const syncAllStuckMercadoPagoPayments = onCall(async (request) => {
       );
 
       if (isApproved) {
-        await db.collection("charges").doc(String(paymentData.chargeId)).set(
-          {
-            status: "paid",
-            paidAt: nowIso(),
-            overdueDays: 0,
-            lateFeeAmount: 0,
-            total: confirmedAmount,
-            updatedAt: nowIso(),
-          },
-          { merge: true },
-        );
+        await markMercadoPagoChargesPaid(paymentData, confirmedAmount);
 
         try {
           const receiptResult = await generateAndSendPaymentReceiptInternal(

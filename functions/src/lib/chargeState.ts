@@ -235,3 +235,61 @@ function parseDateOnly(value: unknown) {
 function startOfDay(value: Date) {
   return new Date(value.getFullYear(), value.getMonth(), value.getDate());
 }
+
+const DAY_MS = 86_400_000;
+
+// Late fee of an open charge accrued up to `asOf`: subtotal x daily rate x days
+// past the due date. Same rule as the daily overdue refresh in charges.ts.
+export function resolveOpenChargeTotals(input: {
+  subtotal: number;
+  dueDate: string;
+  dailyRate: number;
+  asOf: string;
+}) {
+  const subtotal = Number(input.subtotal) || 0;
+  const due = Date.parse(`${String(input.dueDate).slice(0, 10)}T00:00:00Z`);
+  const at = Date.parse(`${String(input.asOf).slice(0, 10)}T00:00:00Z`);
+  const overdueDays =
+    Number.isFinite(due) && Number.isFinite(at) && at > due
+      ? Math.floor((at - due) / DAY_MS)
+      : 0;
+  const rate = Number(input.dailyRate);
+  const lateFeeAmount =
+    Number.isFinite(rate) && rate > 0
+      ? Math.round(subtotal * rate * overdueDays * 100) / 100
+      : 0;
+  return {
+    overdueDays,
+    lateFeeAmount,
+    total: Math.round((subtotal + lateFeeAmount) * 100) / 100,
+  };
+}
+
+// Charge updates for an approved Mercado Pago payment. A single-charge payment
+// records the amount paid as the charge total. A debt payment covers several
+// charges whose totals (late fee included) were summed at checkout, so each
+// charge keeps its own total and late fee.
+export function buildMercadoPagoChargeUpdates(
+  payment: { chargeId?: unknown; chargeIds?: unknown },
+  confirmedAmount: number,
+  paidAt: string,
+) {
+  const chargeIds =
+    Array.isArray(payment.chargeIds) && payment.chargeIds.length
+      ? payment.chargeIds.map(String)
+      : [String(payment.chargeId ?? "")];
+  const ids = chargeIds.filter(
+    (id, index) => id && chargeIds.indexOf(id) === index,
+  );
+  const single = ids.length === 1;
+  return ids.map((chargeId) => ({
+    chargeId,
+    update: {
+      status: "paid",
+      paidAt,
+      overdueDays: 0,
+      updatedAt: paidAt,
+      ...(single ? { total: Number(confirmedAmount) || 0, lateFeeAmount: 0 } : {}),
+    } as Record<string, unknown>,
+  }));
+}

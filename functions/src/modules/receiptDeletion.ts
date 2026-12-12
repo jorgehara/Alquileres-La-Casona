@@ -2,6 +2,7 @@ import { HttpsError, onCall } from "firebase-functions/https";
 import type { CallableRequest } from "firebase-functions/https";
 import { db, storage } from "../firebase.js";
 import { assertOwnerScopeAccess, requireRole } from "../lib/auth.js";
+import { resolveOpenChargeTotals } from "../lib/chargeState.js";
 import { nowIso } from "../lib/utils.js";
 import type { AuthContext } from "../types.js";
 
@@ -196,6 +197,29 @@ export async function deletePaymentSubmissionRecord(
     ? String(reviewPayment.data.reportedPaidAt ?? "").trim() || null
     : effectivePaidAt;
   const chargeId = String(input.payment.chargeId ?? "").trim();
+  // A reopened charge must not keep the settlement data of the deleted
+  // payment: clear the cash link and confirmed amount, and restore the late
+  // fee accrued up to today (the daily refresh keeps it current afterwards).
+  const reopenedFields: Record<string, unknown> = {};
+  if (chargeStatus !== "paid") {
+    if (input.charge.cashPaymentId || input.charge.amountConfirmed) {
+      reopenedFields.cashPaymentId = null;
+      reopenedFields.amountConfirmed = 0;
+    }
+    const subtotal = Number(input.charge.subtotal ?? 0);
+    const dueDate = String(input.charge.dueDate ?? "").trim();
+    if (subtotal > 0 && /^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
+      Object.assign(
+        reopenedFields,
+        resolveOpenChargeTotals({
+          subtotal,
+          dueDate,
+          dailyRate: Number(input.charge.lateFeeDailyRate ?? 0),
+          asOf: nowIso(),
+        }),
+      );
+    }
+  }
   const batch = dependencies.db.batch();
 
   for (const receipt of input.paymentReceipts) {
@@ -213,6 +237,7 @@ export async function deletePaymentSubmissionRecord(
       status: chargeStatus,
       paidAt: effectivePaidAt,
       reportedPaidAt,
+      ...reopenedFields,
       updatedAt: nowIso(),
     },
     { merge: true },

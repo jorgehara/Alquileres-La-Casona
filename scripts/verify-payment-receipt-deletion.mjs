@@ -10,6 +10,16 @@ const ts = createRequire(new URL("functions/package.json", root))(
   "typescript",
 );
 
+const chargeStateHelpers = vm.runInNewContext(
+  `${ts.transpileModule(
+    read("functions/src/lib/chargeState.ts")
+      .replace(/^import[\s\S]*?;$/gm, "")
+      .replace(/^export /gm, ""),
+    { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
+  ).outputText}\n({ resolveOpenChargeTotals })`,
+  {},
+);
+
 function loadCore(symbol, nextSymbol, dependencies) {
   const source = read("functions/src/modules/receiptDeletion.ts");
   const start = source.indexOf(`export async function ${symbol}`);
@@ -93,6 +103,7 @@ function createDependencies({ storageError = null } = {}) {
       storage,
       HttpsError,
       nowIso: () => "2026-10-14T12:00:00.000Z",
+      resolveOpenChargeTotals: chargeStateHelpers.resolveOpenChargeTotals,
     },
   };
 }
@@ -257,6 +268,64 @@ test("deleting the only payment reopens the monthly charge", async () => {
         call[2].reportedPaidAt === null,
     ),
   );
+});
+
+test("deleting a cash payment reopens the charge without stale cash or late-fee data", async () => {
+  const { calls, dependencies } = createDependencies();
+  const remove = loadPaymentDeletionCore(dependencies);
+  const result = await remove({
+    paymentId: "cash-1",
+    payment: {
+      chargeId: "charge-1",
+      tenantId: "tenant-1",
+      method: "cash",
+      status: "approved",
+    },
+    charge: {
+      status: "paid",
+      subtotal: 100000,
+      dueDate: "2026-10-10",
+      lateFeeDailyRate: 0.01,
+      total: 102000,
+      lateFeeAmount: 2000,
+      amountConfirmed: 102000,
+      cashPaymentId: "cash-1",
+    },
+    paymentReceipts: [],
+    rentReceipts: [],
+    remainingPayments: [],
+    actor: deletionInput.actor,
+  });
+
+  assert.equal(result.chargeStatus, "pending");
+  const update = calls.find(
+    (call) => call[0] === "set-document" && call[1] === "charges/charge-1",
+  )[2];
+  assert.equal(update.cashPaymentId, null);
+  assert.equal(update.amountConfirmed, 0);
+  // Late fee accrued up to today (2026-10-14): 4 days x 1% of 100000.
+  assert.equal(update.overdueDays, 4);
+  assert.equal(update.lateFeeAmount, 4000);
+  assert.equal(update.total, 104000);
+});
+
+test("deleting a review payment of a charge without subtotal leaves its totals untouched", async () => {
+  const { calls, dependencies } = createDependencies();
+  const remove = loadPaymentDeletionCore(dependencies);
+  await remove({
+    paymentId: "payment-only",
+    payment: { chargeId: "charge-1", tenantId: "tenant-1", status: "in_review" },
+    charge: { status: "in_review", total: 50000 },
+    paymentReceipts: [],
+    rentReceipts: [],
+    remainingPayments: [],
+    actor: deletionInput.actor,
+  });
+  const update = calls.find(
+    (call) => call[0] === "set-document" && call[1] === "charges/charge-1",
+  )[2];
+  assert.equal("total" in update, false);
+  assert.equal("lateFeeAmount" in update, false);
 });
 
 test("payment deletion callable is exported and enforces scoped admin access", () => {

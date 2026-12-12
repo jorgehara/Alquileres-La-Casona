@@ -21,8 +21,14 @@ function loadCore(dependencies) {
     source.slice(start, end).replace("export async function", "async function"),
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
   ).outputText;
+  const helpers = ts.transpileModule(
+    read("functions/src/lib/chargeState.ts")
+      .replace(/^import[\s\S]*?;$/gm, "")
+      .replace(/^export /gm, ""),
+    { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
+  ).outputText;
   return vm.runInNewContext(
-    `${compiled}\nregisterCashPaymentRecord`,
+    `${helpers}\n${compiled}\nregisterCashPaymentRecord`,
     dependencies,
   );
 }
