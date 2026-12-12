@@ -2017,36 +2017,40 @@ function renderCashPaymentCharges() {
   syncCashPaymentAmount();
 }
 
-// Same rule as the backend: the amount due is the one on the payment date.
-function computeCashAmountDue(charge, effectivePaidAt) {
-  const subtotal = Number(charge.subtotal || 0);
-  const dueDate = String(charge.dueDate || "");
-  if (!(subtotal > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
-    return Number(charge.total || 0);
-  }
-  const rate = Number(charge.lateFeeDailyRate || 0);
-  const daysLate = Math.max(
-    0,
-    Math.floor((Date.parse(effectivePaidAt) - Date.parse(dueDate)) / 86400000),
-  );
-  const fee = Math.round(subtotal * rate * daysLate * 100) / 100;
-  return Math.round((subtotal + fee) * 100) / 100;
-}
+// The amount due comes from the backend (previewCashPayment), the same rule
+// registerCashPayment validates against. Only the latest request may fill the field.
+let cashPaymentPreviewSequence = 0;
 
-function syncCashPaymentAmount() {
-  const selected = elements.cashPaymentChargeSelect?.selectedOptions?.[0];
-  if (!elements.cashPaymentAmount || !selected?.dataset.total) {
+async function syncCashPaymentAmount() {
+  const tenantId = elements.cashPaymentTenantSelect?.value || "";
+  const chargeId = elements.cashPaymentChargeSelect?.value || "";
+  const effectivePaidAt =
+    elements.cashPaymentDate?.value || new Date().toISOString().slice(0, 10);
+  if (!elements.cashPaymentAmount) {
     return;
   }
-  elements.cashPaymentAmount.value = computeCashAmountDue(
-    {
-      subtotal: selected.dataset.subtotal,
-      dueDate: selected.dataset.dueDate,
-      lateFeeDailyRate: selected.dataset.rate,
-      total: selected.dataset.total,
-    },
-    elements.cashPaymentDate?.value || new Date().toISOString().slice(0, 10),
-  );
+  const sequence = ++cashPaymentPreviewSequence;
+  if (!tenantId || !chargeId) {
+    elements.cashPaymentAmount.value = "";
+    return;
+  }
+
+  elements.cashPaymentAmount.value = "";
+  try {
+    const result = await callWithClaimsRefreshRetry("previewCashPayment", {
+      tenantId,
+      chargeId,
+      effectivePaidAt,
+    });
+    if (sequence === cashPaymentPreviewSequence) {
+      elements.cashPaymentAmount.value = Number(result.data?.expectedAmount ?? 0);
+    }
+  } catch (error) {
+    console.error(error);
+    if (sequence === cashPaymentPreviewSequence) {
+      setMessage("No se pudo calcular el importe exigible para esa fecha.", "error");
+    }
+  }
 }
 
 async function handleCashPaymentSubmit(event) {

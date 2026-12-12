@@ -61,14 +61,40 @@ test("the summary uses the active-only charges and tenants", () => {
   assert.doesNotMatch(summary, /const scopedCharges = getScopedCharges\(\)/);
 });
 
-test("the cash form suggests the amount due on the chosen payment date", () => {
-  const start = source.indexOf("function computeCashAmountDue(");
-  assert.notEqual(start, -1, "computeCashAmountDue must exist");
-  const end = source.indexOf("\nfunction ", start + 10);
-  const { computeCashAmountDue } = vm.runInNewContext(`${source.slice(start, end)}\n({ computeCashAmountDue })`, {});
-  const charge = { subtotal: 1000, total: 1050, dueDate: "2026-12-10", lateFeeDailyRate: 0.01 };
-  assert.equal(computeCashAmountDue(charge, "2026-12-08"), 1000);
-  assert.equal(computeCashAmountDue(charge, "2026-12-10"), 1000);
-  assert.equal(computeCashAmountDue(charge, "2026-12-12"), 1020);
-  assert.equal(computeCashAmountDue({ total: 777 }, "2026-12-12"), 777);
+test("the cash form asks the backend for the amount due instead of computing it", async () => {
+  assert.equal(source.indexOf("function computeCashAmountDue("), -1, "the frontend must not keep its own late-fee rule");
+  assert.match(source, /async function syncCashPaymentAmount\(/, "syncCashPaymentAmount must be async");
+  const start = source.indexOf("let cashPaymentPreviewSequence");
+  assert.notEqual(start, -1, "the preview must track the latest request");
+  const end = source.indexOf("\nasync function handleCashPaymentSubmit", start);
+  const calls = [];
+  let resolvers = [];
+  const elements = {
+    cashPaymentChargeSelect: { value: "c1" },
+    cashPaymentTenantSelect: { value: "t1" },
+    cashPaymentDate: { value: "2026-12-12" },
+    cashPaymentAmount: { value: "" },
+  };
+  const context = {
+    elements,
+    callWithClaimsRefreshRetry: (name, data) => {
+      calls.push({ name, data });
+      return new Promise((resolve) => resolvers.push(resolve));
+    },
+    console: { error() {} },
+    setMessage() {},
+  };
+  const sync = vm.runInNewContext(`${source.slice(start, end)}\nsyncCashPaymentAmount`, context);
+
+  const first = sync();
+  elements.cashPaymentDate.value = "2026-12-14";
+  const second = sync();
+  resolvers[1]({ data: { expectedAmount: 1040 } });
+  await second;
+  resolvers[0]({ data: { expectedAmount: 1020 } });
+  await first;
+
+  assert.deepEqual(calls.map((c) => c.name), ["previewCashPayment", "previewCashPayment"]);
+  assert.deepEqual({ ...calls[1].data }, { tenantId: "t1", chargeId: "c1", effectivePaidAt: "2026-12-14" });
+  assert.equal(elements.cashPaymentAmount.value, 1040, "a stale answer must not overwrite the latest one");
 });

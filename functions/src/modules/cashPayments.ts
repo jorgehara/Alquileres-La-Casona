@@ -69,6 +69,37 @@ export const registerCashPayment = onCall(async (request) => {
   );
 });
 
+export const previewCashPayment = onCall(async (request) => {
+  await requireRole(request, ["admin", "superadmin"]);
+  const data = request.data as Partial<Pick<RegisterCashPaymentInput, "tenantId" | "chargeId" | "effectivePaidAt">>;
+  const tenantId = String(data.tenantId ?? "").trim();
+  const chargeId = String(data.chargeId ?? "").trim();
+  const effectivePaidAt = String(data.effectivePaidAt ?? "").trim();
+  if (!tenantId || !chargeId) {
+    throw new HttpsError("invalid-argument", "tenantId y chargeId son obligatorios.");
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(effectivePaidAt) || Number.isNaN(Date.parse(effectivePaidAt))) {
+    throw new HttpsError("invalid-argument", "effectivePaidAt debe tener formato YYYY-MM-DD.");
+  }
+
+  const chargeDoc = await db.collection("charges").doc(chargeId).get();
+  if (!chargeDoc.exists) {
+    throw new HttpsError("not-found", "No existe la obligación indicada.");
+  }
+  const charge = chargeDoc.data() ?? {};
+  const propertyId = String(charge.propertyId ?? "").trim();
+  if (!propertyId) {
+    throw new HttpsError("failed-precondition", "La obligación no tiene una unidad asociada.");
+  }
+  await assertOwnerScopeAccess(request, propertyId);
+  if (String(charge.tenantId ?? "") !== tenantId) {
+    throw new HttpsError("permission-denied", "La obligación no pertenece al inquilino indicado.");
+  }
+
+  const { expectedAmount, lateFeeAmount } = previewCashAmountDue(charge, effectivePaidAt);
+  return { ok: true, chargeId, effectivePaidAt, expectedAmount, lateFeeAmount };
+});
+
 export async function registerCashPaymentRecord(
   input: RegisterCashPaymentInput,
   dependencies: CashPaymentDependencies,
@@ -124,15 +155,7 @@ export async function registerCashPaymentRecord(
       );
     }
 
-    const chargeStatus = String(charge.status ?? "");
-    if (!["pending", "overdue"].includes(chargeStatus)) {
-      throw new HttpsError(
-        "failed-precondition",
-        "La obligación no está disponible para registrar un pago en efectivo.",
-      );
-    }
-
-    const { expectedAmount, lateFeeAmount } = resolveCashAmountDue(
+    const { expectedAmount, lateFeeAmount } = previewCashAmountDue(
       charge,
       input.effectivePaidAt,
     );
@@ -251,6 +274,19 @@ function validateCashPaymentInput(input: Pick<RegisterCashPaymentInput, "tenantI
 
 function buildCashPaymentFingerprint(input: RegisterCashPaymentInput) {
   return [input.tenantId, input.chargeId, input.amount.toFixed(2), input.effectivePaidAt].join("|");
+}
+
+// Single source of the cash amount rule: the admin form shows this value
+// (previewCashPayment) and registering a payment validates against it.
+export function previewCashAmountDue(charge: Record<string, unknown>, effectivePaidAt: string) {
+  const chargeStatus = String(charge.status ?? "");
+  if (!["pending", "overdue"].includes(chargeStatus)) {
+    throw new HttpsError(
+      "failed-precondition",
+      "La obligación no está disponible para registrar un pago en efectivo.",
+    );
+  }
+  return resolveCashAmountDue(charge, effectivePaidAt);
 }
 
 // The amount due is the one on the effective payment date: a payment made on time

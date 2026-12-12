@@ -18,7 +18,7 @@ function loadCore(dependencies) {
   const end = source.length;
   assert.notEqual(start, -1, "cash payment core must exist");
   const compiled = ts.transpileModule(
-    source.slice(start, end).replace("export async function", "async function"),
+    source.slice(start, end).replace(/^export /gm, ""),
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
   ).outputText;
   const helpers = ts.transpileModule(
