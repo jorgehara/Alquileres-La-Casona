@@ -63,6 +63,17 @@ test("a single-charge Mercado Pago payment records the amount paid as the charge
   assert.equal(updates[0].update.lateFeeAmount, 0);
 });
 
+test("a missing Mercado Pago amount never overwrites the charge total", () => {
+  const [{ update }] = helpers.buildMercadoPagoChargeUpdates(
+    { chargeId: "charge-1" },
+    0,
+    "2026-12-11T12:00:00.000Z",
+  );
+  assert.equal(update.status, "paid");
+  assert.equal("total" in update, false);
+  assert.equal("lateFeeAmount" in update, false);
+});
+
 test("a debt payment closes every charge and keeps each charge total and late fee", () => {
   const updates = helpers.buildMercadoPagoChargeUpdates(
     { chargeId: "charge-1", chargeIds: ["charge-1", "charge-2"] },

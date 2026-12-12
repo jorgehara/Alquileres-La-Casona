@@ -281,7 +281,8 @@ export function buildMercadoPagoChargeUpdates(
   const ids = chargeIds.filter(
     (id, index) => id && chargeIds.indexOf(id) === index,
   );
-  const single = ids.length === 1;
+  // Without a positive confirmed amount the stored total is kept as it is.
+  const single = ids.length === 1 && Number(confirmedAmount) > 0;
   return ids.map((chargeId) => ({
     chargeId,
     update: {
@@ -289,7 +290,7 @@ export function buildMercadoPagoChargeUpdates(
       paidAt,
       overdueDays: 0,
       updatedAt: paidAt,
-      ...(single ? { total: Number(confirmedAmount) || 0, lateFeeAmount: 0 } : {}),
+      ...(single ? { total: Number(confirmedAmount), lateFeeAmount: 0 } : {}),
     } as Record<string, unknown>,
   }));
 }
