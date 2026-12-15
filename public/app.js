@@ -1864,6 +1864,12 @@ function ensureManualChargeSection() {
   renderManualChargeOptions();
 }
 
+function todayLocalDate(now = new Date()) {
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${month}-${day}`;
+}
+
 function ensureCashPaymentSection() {
   if (!elements.appShell) {
     return;
@@ -1977,7 +1983,7 @@ function ensureCashPaymentSection() {
   elements.cashPaymentForm?.addEventListener("submit", handleCashPaymentSubmit);
   elements.cashPaymentDate?.addEventListener("change", syncCashPaymentAmount);
   if (elements.cashPaymentDate && !elements.cashPaymentDate.value) {
-    elements.cashPaymentDate.value = new Date().toISOString().slice(0, 10);
+    elements.cashPaymentDate.value = todayLocalDate();
   }
   renderCashPaymentOptions();
 }
@@ -1996,7 +2002,7 @@ function renderCashPaymentOptions() {
   if (!elements.cashPaymentTenantSelect) {
     return;
   }
-  elements.cashPaymentTenantSelect.innerHTML = buildAdminTenantUnitOptions();
+  fillSelectKeepingValue(elements.cashPaymentTenantSelect, buildAdminTenantUnitOptions());
   renderCashPaymentCharges();
 }
 
@@ -2006,7 +2012,7 @@ function renderCashPaymentCharges() {
   }
   const tenantId = elements.cashPaymentTenantSelect?.value;
   const charges = getOpenCashPaymentCharges(tenantId);
-  elements.cashPaymentChargeSelect.innerHTML = charges.length
+  const options = charges.length
     ? charges
         .map(
           (charge) =>
@@ -2014,6 +2020,7 @@ function renderCashPaymentCharges() {
         )
         .join("")
     : `<option value="">No hay obligaciones pendientes</option>`;
+  fillSelectKeepingValue(elements.cashPaymentChargeSelect, options);
   syncCashPaymentAmount();
 }
 
@@ -2025,7 +2032,7 @@ async function syncCashPaymentAmount() {
   const tenantId = elements.cashPaymentTenantSelect?.value || "";
   const chargeId = elements.cashPaymentChargeSelect?.value || "";
   const effectivePaidAt =
-    elements.cashPaymentDate?.value || new Date().toISOString().slice(0, 10);
+    elements.cashPaymentDate?.value || todayLocalDate();
   if (!elements.cashPaymentAmount) {
     return;
   }
@@ -2053,6 +2060,23 @@ async function syncCashPaymentAmount() {
   }
 }
 
+// The payment is stored even when the receipt fails, so say what is missing.
+function describeCashPaymentResult(data) {
+  if (data?.receiptStatus === "generated") {
+    return { text: "Pago en efectivo registrado y recibo generado correctamente.", type: "success" };
+  }
+  if (data?.receipt?.pdfUrl) {
+    return {
+      text: `Pago registrado. El recibo se generó, pero no se pudo enviar por email: ${data.receipt.error || "motivo desconocido"}`,
+      type: "warning",
+    };
+  }
+  return {
+    text: `Pago registrado, pero no se generó el recibo: ${data?.receiptError || "motivo desconocido"}`,
+    type: "warning",
+  };
+}
+
 async function handleCashPaymentSubmit(event) {
   event.preventDefault();
   if (!isAdminRole()) {
@@ -2071,7 +2095,7 @@ async function handleCashPaymentSubmit(event) {
   }
 
   const selectedCharge = state.charges.find((charge) => charge.id === chargeId);
-  const confirmationMessage = `¿Confirmás registrar ${formatCurrency(amount)} en efectivo para ${selectedCharge?.period || "la obligación seleccionada"}?`;
+  const confirmationMessage = `¿Confirmás registrar ${formatCurrency(amount)} en efectivo para ${chargeMonthKey(selectedCharge?.period) || "la obligación seleccionada"}?`;
   if (!window.confirm(confirmationMessage)) {
     return;
   }
@@ -2088,15 +2112,11 @@ async function handleCashPaymentSubmit(event) {
       idempotencyKey: `cash-${crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`}`,
     });
     await reloadScopedAdminOperation();
-    setMessage(
-      result.data?.receiptStatus === "generated"
-        ? "Pago en efectivo registrado y recibo generado correctamente."
-        : "Pago registrado. El recibo quedó pendiente de recuperación.",
-      result.data?.receiptStatus === "generated" ? "success" : "warning",
-    );
+    const outcome = describeCashPaymentResult(result.data);
+    setMessage(outcome.text, outcome.type);
     elements.cashPaymentForm?.reset();
     if (elements.cashPaymentDate) {
-      elements.cashPaymentDate.value = new Date().toISOString().slice(0, 10);
+      elements.cashPaymentDate.value = todayLocalDate();
     }
     renderCashPaymentOptions();
   } catch (error) {
@@ -2185,11 +2205,17 @@ function ensureSecurityDepositSection() {
     form.dataset.bound = "true";
     form.addEventListener("submit", handleSecurityDepositSubmit);
   }
-  const tenantSelect = section.querySelector("#security-deposit-tenant-select");
-  tenantSelect.innerHTML = buildAdminTenantUnitOptions();
+  renderSecurityDepositOptions();
   const dateInput = section.querySelector('[name="effectiveDate"]');
   if (dateInput && !dateInput.value) {
-    dateInput.value = new Date().toISOString().slice(0, 10);
+    dateInput.value = todayLocalDate();
+  }
+}
+
+function renderSecurityDepositOptions() {
+  const tenantSelect = document.querySelector("#security-deposit-tenant-select");
+  if (tenantSelect) {
+    fillSelectKeepingValue(tenantSelect, buildAdminTenantUnitOptions());
   }
 }
 
@@ -2253,9 +2279,7 @@ async function handleSecurityDepositSubmit(event) {
         "Depósito registrado. El recibo quedó pendiente de recuperación.";
     }
     form.reset();
-    form.querySelector('[name="effectiveDate"]').value = new Date()
-      .toISOString()
-      .slice(0, 10);
+    form.querySelector('[name="effectiveDate"]').value = todayLocalDate();
     setMessage(
       data.receiptStatus === "generated"
         ? "Depósito registrado y recibo generado correctamente."
@@ -3985,6 +4009,8 @@ async function loadScopedAdminDataset(currentScope) {
     renderMessageTenantOptions();
     renderAdminContingencyOptions();
     renderManualChargeOptions();
+    renderCashPaymentOptions();
+    renderSecurityDepositOptions();
     renderSummary();
     renderCharges();
     renderChargeRentUpdateSuite();
@@ -4021,6 +4047,8 @@ async function loadScopedAdminDataset(currentScope) {
     renderMessageTenantOptions();
     renderAdminContingencyOptions();
     renderManualChargeOptions();
+    renderCashPaymentOptions();
+    renderSecurityDepositOptions();
     renderSummary();
     renderCharges();
     renderChargeRentUpdateSuite();
@@ -9398,12 +9426,21 @@ function buildAdminTenantUnitOptions() {
     : `<option value="">No hay inquilinos disponibles</option>`;
 }
 
+// The admin data reloads on its own, so refilling a list must keep the choice.
+function fillSelectKeepingValue(select, html) {
+  const previous = select.value;
+  select.innerHTML = html;
+  if (previous && [...select.options].some((option) => option.value === previous)) {
+    select.value = previous;
+  }
+}
+
 function renderAdminContingencyOptions() {
   if (!elements.contingencyTenantSelect) {
     return;
   }
 
-  elements.contingencyTenantSelect.innerHTML = buildAdminTenantUnitOptions();
+  fillSelectKeepingValue(elements.contingencyTenantSelect, buildAdminTenantUnitOptions());
 }
 
 function renderManualChargeOptions() {
@@ -9411,7 +9448,7 @@ function renderManualChargeOptions() {
     return;
   }
 
-  elements.manualChargeTenantSelect.innerHTML = buildAdminTenantUnitOptions();
+  fillSelectKeepingValue(elements.manualChargeTenantSelect, buildAdminTenantUnitOptions());
 }
 
 async function handleManualChargeSubmit(event) {

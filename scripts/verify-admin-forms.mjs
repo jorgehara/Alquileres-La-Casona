@@ -1,0 +1,210 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import test from "node:test";
+
+const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+
+function extract(name) {
+  const match = new RegExp(`^(?:async )?function ${name}\\(`, "m").exec(app);
+  if (!match) return "";
+  return app.slice(match.index, app.indexOf("\n}\n", match.index) + 3);
+}
+
+class FakeSelect {
+  #values = [];
+  value = "";
+  set innerHTML(html) {
+    this.html = html;
+    this.#values = [...html.matchAll(/<option value="([^"]*)"/g)].map((m) => m[1]);
+    this.value = this.#values[0] ?? "";
+  }
+  get innerHTML() {
+    return this.html ?? "";
+  }
+  get options() {
+    return this.#values.map((value) => ({ value }));
+  }
+}
+
+const tenants = [
+  { id: "t1", fullName: "Ana", status: "active", propertyId: "p1" },
+  { id: "t2", fullName: "Bruno", status: "active", propertyId: "p2" },
+];
+const charges = [
+  { id: "c2", tenantId: "t2", period: "2026-11", status: "pending", total: 100, dueDate: "2026-12-10" },
+];
+
+function loadAdmin() {
+  const selects = {
+    contingency: new FakeSelect(),
+    manual: new FakeSelect(),
+    cashTenant: new FakeSelect(),
+    cashCharge: new FakeSelect(),
+    deposit: new FakeSelect(),
+  };
+  const noop = () => {};
+  const context = {
+    console,
+    state: { tenants: [], charges: [], properties: [] },
+    elements: {
+      contingencyTenantSelect: selects.contingency,
+      manualChargeTenantSelect: selects.manual,
+      cashPaymentTenantSelect: selects.cashTenant,
+      cashPaymentChargeSelect: selects.cashCharge,
+    },
+    document: {
+      querySelector: (query) => (query === "#security-deposit-tenant-select" ? selects.deposit : null),
+    },
+    callWithClaimsRefreshRetry: async () => ({
+      data: { tenants, charges: charges.map((c) => ({ ...c })), properties: [] },
+    }),
+    getScopedTenants: () => context.state.tenants,
+    resolveDateSortValue: () => 0,
+    sortByCreatedAtDesc: () => 0,
+    formatCurrency: String,
+    chargeMonthKey: (period) => period,
+    normalizeOwnerLabel: String,
+    syncCashPaymentAmount: noop,
+    renderPropertySelect: noop,
+    renderProperties: noop,
+    renderTenants: noop,
+    renderMessageTenantOptions: noop,
+    renderSummary: noop,
+    renderCharges: noop,
+    renderChargeRentUpdateSuite: noop,
+    renderAdminPaymentReview: noop,
+    renderMessages: noop,
+    renderAuditLogs: noop,
+    renderUserAccessList: noop,
+    setMessage: noop,
+  };
+  const names = [
+    "buildAdminTenantUnitOptions",
+    "fillSelectKeepingValue",
+    "renderAdminContingencyOptions",
+    "renderManualChargeOptions",
+    "getOpenCashPaymentCharges",
+    "renderCashPaymentOptions",
+    "renderCashPaymentCharges",
+    "renderSecurityDepositOptions",
+    "loadScopedAdminDataset",
+  ];
+  const load = vm.runInNewContext(`${names.map(extract).join("\n")}\nloadScopedAdminDataset`, context);
+  return { load, selects };
+}
+
+test("loading the admin data fills the cash and deposit tenant lists", async () => {
+  const { load, selects } = loadAdmin();
+  await load("enzo");
+  assert.deepEqual(selects.cashTenant.options.map((o) => o.value), ["t1", "t2"]);
+  assert.deepEqual(selects.deposit.options.map((o) => o.value), ["t1", "t2"]);
+  assert.deepEqual(selects.manual.options.map((o) => o.value), ["t1", "t2"]);
+});
+
+test("an automatic refresh keeps the tenant already chosen", async () => {
+  const { load, selects } = loadAdmin();
+  await load("enzo");
+  for (const select of [selects.cashTenant, selects.deposit, selects.manual, selects.contingency]) {
+    select.value = "t2";
+  }
+  await load("enzo");
+  for (const [name, select] of Object.entries(selects)) {
+    if (name !== "cashCharge") assert.equal(select.value, "t2", name);
+  }
+  assert.equal(selects.cashCharge.value, "c2");
+});
+
+test("the cash confirmation names the same month as the charge list", () => {
+  const body = extract("handleCashPaymentSubmit");
+  assert.match(body, /chargeMonthKey\(selectedCharge\?\.period/);
+  assert.doesNotMatch(body, /\$\{selectedCharge\?\.period/);
+});
+
+test("the default payment date is the local day, not the UTC day", () => {
+  const source = extract("todayLocalDate");
+  assert.notEqual(source, "", "todayLocalDate must exist");
+  const today = vm.runInNewContext(`${source}\ntodayLocalDate`, {});
+  assert.equal(today(new Date(2026, 11, 9, 23, 30)), "2026-12-09");
+  assert.equal(today(new Date(2026, 0, 5, 0, 15)), "2026-01-05");
+  for (const name of ["ensureCashPaymentSection", "handleCashPaymentSubmit", "ensureSecurityDepositSection", "handleSecurityDepositSubmit", "syncCashPaymentAmount"]) {
+    assert.doesNotMatch(extract(name), /toISOString\(\)/, name);
+  }
+});
+
+async function submitCash(data) {
+  const messages = [];
+  const field = (value) => ({ value, setAttribute() {}, removeAttribute() {}, reset() {} });
+  const context = {
+    console,
+    state: { charges: [{ id: "c2", period: "2026-11" }] },
+    elements: {
+      cashPaymentTenantSelect: field("t2"),
+      cashPaymentChargeSelect: field("c2"),
+      cashPaymentAmount: field("100"),
+      cashPaymentDate: field("2026-12-08"),
+      cashPaymentReason: field(""),
+      cashPaymentForm: field(""),
+      cashPaymentSubmitButton: field(""),
+    },
+    window: { confirm: () => true },
+    crypto: { randomUUID: () => "id" },
+    isAdminRole: () => true,
+    formatCurrency: String,
+    chargeMonthKey: (period) => period,
+    todayLocalDate: () => "2026-12-14",
+    callWithClaimsRefreshRetry: async () => ({ data }),
+    reloadScopedAdminOperation: async () => {},
+    renderCashPaymentOptions: () => {},
+    setMessage: (text, type) => messages.push({ text, type }),
+  };
+  const submit = vm.runInNewContext(`${extract("describeCashPaymentResult")}\n${extract("handleCashPaymentSubmit")}\nhandleCashPaymentSubmit`, context);
+  await submit({ preventDefault() {} });
+  return messages.at(-1);
+}
+
+test("a cash payment without receipt says why", async () => {
+  const last = await submitCash({ receiptStatus: "pending", receiptError: "Falta el DNI del inquilino." });
+  assert.equal(last.type, "warning");
+  assert.match(last.text, /no se generó el recibo: Falta el DNI del inquilino\./);
+});
+
+test("a receipt that was generated but not emailed is reported as such", async () => {
+  const last = await submitCash({
+    receiptStatus: "pending",
+    receipt: { ok: false, pdfUrl: "https://example.test/r.pdf", error: "Falta configurar SMTP." },
+  });
+  assert.equal(last.type, "warning");
+  assert.match(last.text, /recibo se generó.*no se pudo enviar por email: Falta configurar SMTP\./);
+});
+
+test("a complete cash payment reports success", async () => {
+  const last = await submitCash({ receiptStatus: "generated" });
+  assert.deepEqual(last, { text: "Pago en efectivo registrado y recibo generado correctamente.", type: "success" });
+});
+
+function receiptErrors(sendEmail, tenantEmail) {
+  const source = readFileSync(new URL("../functions/src/modules/receipts.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const start = source.indexOf("const validationErrors = [");
+  const block = source.slice(start, source.indexOf(".filter(Boolean)", start)).replace("const validationErrors = ", "");
+  return [...vm.runInNewContext(`${block}.filter(Boolean)`, {
+    mode: { sendEmail },
+    tenantEmail,
+    tenantName: "Ana",
+    tenantDni: "1",
+    owner: { fullName: "Owner", dni: "2" },
+    apartmentLabel: "Depto 1",
+    period: "2026-11",
+    amount: 100,
+  })];
+}
+
+test("a receipt that is not emailed does not require the tenant email", () => {
+  assert.deepEqual(receiptErrors(false, "ana@example.test"), []);
+  assert.deepEqual(receiptErrors(false, ""), []);
+});
+
+test("a receipt that is emailed still requires the tenant email", () => {
+  assert.deepEqual(receiptErrors(true, ""), ["Falta el email del inquilino."]);
+  assert.deepEqual(receiptErrors(true, "ana@example.test"), []);
+});
