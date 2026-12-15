@@ -4274,7 +4274,8 @@ async function handleTenantSubmit(event) {
     return;
   }
 
-  const formData = new FormData(event.currentTarget);
+  const form = event.currentTarget;
+  const formData = new FormData(form);
 
   const fullName = formData.get("fullName")?.toString().trim() ?? "";
   const email = formData.get("email")?.toString().trim().toLowerCase() ?? "";
@@ -4321,8 +4322,9 @@ async function handleTenantSubmit(event) {
     return;
   }
 
-  event.currentTarget.reset();
+  form.reset();
   renderPropertySelect();
+  await reloadScopedAdminOperation();
   setMessage(
     email
       ? "Inquilino guardado e invitacion preparada para ese correo."
@@ -4430,6 +4432,7 @@ async function handleTenantEditSubmit(event) {
     );
     await updateTenantAdminProfile(payload);
     closeTenantEditModal();
+    await reloadScopedAdminOperation();
     setMessage("La ficha del inquilino fue actualizada.");
   } catch (error) {
     console.error(error);
@@ -6091,12 +6094,13 @@ async function handleTenantRemoval(tenantId) {
   try {
     const deactivateTenant = httpsCallable(functions, "deactivateTenant");
     await deactivateTenant({ tenantId });
+    await reloadScopedAdminOperation();
     setMessage(
       "Inquilino dado de baja. El historial se conserva y el acceso quedó desactivado.",
     );
   } catch (error) {
     console.error(error);
-    setMessage("No se pudo eliminar el inquilino.", "error");
+    setMessage("No se pudo dar de baja al inquilino.", "error");
   }
 }
 
@@ -6128,6 +6132,7 @@ async function handleTenantPermanentDeletion(tenantId) {
   try {
     const deleteTenantProfile = httpsCallable(functions, "deleteTenantProfile");
     await deleteTenantProfile({ tenantId });
+    await reloadScopedAdminOperation();
 
     setMessage(
       "Inquilino eliminado definitivamente. Los movimientos historicos se conservaron como respaldo.",

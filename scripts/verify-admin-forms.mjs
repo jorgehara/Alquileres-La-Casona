@@ -208,3 +208,82 @@ test("a receipt that is emailed still requires the tenant email", () => {
   assert.deepEqual(receiptErrors(true, ""), ["Falta el email del inquilino."]);
   assert.deepEqual(receiptErrors(true, "ana@example.test"), []);
 });
+
+function tenantCrud({ failOn = "" } = {}) {
+  const calls = [];
+  const messages = [];
+  let reloads = 0;
+  let resets = 0;
+  let event;
+  const values = {
+    tenantId: "t1", fullName: "Ana", dni: "30111222", phone: "362", email: "ANA@EXAMPLE.TEST",
+    propertyId: "p1", baseRent: "100", dueDayOfMonth: "10", rentUpdateFrequency: "quarterly",
+    nextAdjustmentPeriod: "", contractStartDate: "", contractEndDate: "",
+  };
+  const form = { reset: () => { resets += 1; } };
+  event = { preventDefault() {}, currentTarget: form };
+  const context = {
+    console,
+    state: { tenants: [{ id: "t1", fullName: "Ana" }] },
+    functions: {},
+    isAdminRole: () => true,
+    FormData: class { get(name) { return values[name] ?? null; } },
+    httpsCallable: (_functions, name) => async (payload) => {
+      event.currentTarget = null; // the browser clears currentTarget once the handler yields
+      calls.push({ name, payload });
+      if (name === failOn) throw new Error("boom");
+      return { data: {} };
+    },
+    window: { confirm: () => true, prompt: () => "Ana" },
+    normalizeTenantDueDayValue: Number,
+    normalizeTenantRentFrequencyValue: String,
+    normalizeTenantPeriodValue: (v) => v || null,
+    closeTenantEditModal: () => {},
+    renderPropertySelect: () => {},
+    humanizeFunctionError: () => "",
+    reloadScopedAdminOperation: async () => { reloads += 1; },
+    setMessage: (text, type) => messages.push({ text, type }),
+  };
+  const names = ["handleTenantSubmit", "handleTenantEditSubmit", "handleTenantRemoval", "handleTenantPermanentDeletion"];
+  const fns = vm.runInNewContext(`${names.map(extract).join("\n")}\n({ ${names.join(", ")} })`, context);
+  return { fns, event, calls, messages, counts: () => ({ reloads, resets }) };
+}
+
+test("creating a tenant reloads the list, clears the form and confirms", async () => {
+  const { fns, event, calls, messages, counts } = tenantCrud();
+  await fns.handleTenantSubmit(event);
+  assert.equal(calls[0].name, "createTenantAdminProfile");
+  assert.equal(counts().resets, 1, "the form must be cleared");
+  assert.equal(counts().reloads, 1, "the tenant list must be reloaded");
+  assert.match(messages.at(-1).text, /Inquilino guardado/);
+});
+
+test("editing a tenant reloads the list", async () => {
+  const { fns, event, counts, messages } = tenantCrud();
+  await fns.handleTenantEditSubmit(event);
+  assert.equal(counts().reloads, 1);
+  assert.match(messages.at(-1).text, /actualizada/);
+});
+
+test("deactivating a tenant reloads the list", async () => {
+  const { fns, calls, counts, messages } = tenantCrud();
+  await fns.handleTenantRemoval("t1");
+  assert.equal(calls[0].name, "deactivateTenant");
+  assert.equal(counts().reloads, 1);
+  assert.match(messages.at(-1).text, /dado de baja/);
+});
+
+test("deleting a tenant for good reloads the list", async () => {
+  const { fns, calls, counts } = tenantCrud();
+  await fns.handleTenantPermanentDeletion("t1");
+  assert.equal(calls[0].name, "deleteTenantProfile");
+  assert.equal(counts().reloads, 1);
+});
+
+test("a failed deactivation says so and does not claim success", async () => {
+  const { fns, counts, messages } = tenantCrud({ failOn: "deactivateTenant" });
+  await fns.handleTenantRemoval("t1");
+  assert.equal(messages.at(-1).type, "error");
+  assert.match(messages.at(-1).text, /dar de baja/);
+  assert.equal(counts().reloads, 0);
+});
