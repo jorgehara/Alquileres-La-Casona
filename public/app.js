@@ -3440,8 +3440,8 @@ async function loadUserProfile(userId) {
   const userSnap = await getDoc(userRef);
 
   if (!userSnap.exists()) {
-    const claimed = await tryClaimTenantAccess();
-    if (claimed) {
+    const claim = await tryClaimTenantAccess();
+    if (claim.claimed) {
       await loadUserProfile(userId);
       return;
     }
@@ -3449,7 +3449,7 @@ async function loadUserProfile(userId) {
     state.profile = null;
     state.role = null;
     const bootstrapEligibility = await getBootstrapEligibility();
-    renderPendingAccess(Boolean(bootstrapEligibility.canBootstrap));
+    renderPendingAccess(Boolean(bootstrapEligibility.canBootstrap), claim.reason);
     return;
   }
 
@@ -3602,7 +3602,7 @@ async function tryClaimTenantAccess() {
   const email = state.authUser?.email;
 
   if (!email) {
-    return false;
+    return { claimed: false, reason: "" };
   }
 
   try {
@@ -3612,10 +3612,10 @@ async function tryClaimTenantAccess() {
     if (claimed) {
       await auth.currentUser?.getIdToken(true);
     }
-    return claimed;
+    return { claimed, reason: "" };
   } catch (error) {
     console.error("No se pudo vincular el acceso del inquilino", error);
-    return false;
+    return { claimed: false, reason: humanizeFunctionError(error) };
   }
 }
 
@@ -3736,7 +3736,7 @@ function renderSignedOut() {
   showLoginPanel();
 }
 
-function renderPendingAccess(canBootstrap) {
+function renderPendingAccess(canBootstrap, reason = "") {
   if (state.tokenPortalActive) {
     hidePublicPanels();
     elements.paymentTokenPanel?.classList.remove("hidden");
@@ -3744,14 +3744,18 @@ function renderPendingAccess(canBootstrap) {
     return;
   }
 
+  const accountEmail = String(state.authUser?.email || "").trim();
+  const accountLabel = accountEmail ? `Tu cuenta (${accountEmail})` : "Tu cuenta";
+
   renderAccessDenied({
     title: canBootstrap ? "Administrador inicial" : "Acceso pendiente",
     copy: canBootstrap
       ? "Si esta es la primera cuenta del proyecto, puedes activarla como administrador inicial."
-      : "Tu cuenta existe, pero tu perfil de inquilino todavía no quedó completo. Continúa el alta para terminar de habilitar el acceso.",
+      : `${accountLabel} existe, pero todavía no está asociada a un departamento. Administración tiene que darte de alta con este mismo correo; cuando lo haga, toca Completar perfil de inquilino.`,
     message: canBootstrap
       ? "Tu cuenta existe pero todavía no tiene rol. Si esta es la primera cuenta, activa el administrador inicial."
-      : "Si el sistema no completó tu alta, vuelve a ingresar tus datos desde Completar perfil de inquilino.",
+      : reason ||
+        "Si ya te dieron de alta, toca Completar perfil de inquilino para vincular tu cuenta.",
     canBootstrap,
     primaryAction:
       !canBootstrap && state.authUser?.email
