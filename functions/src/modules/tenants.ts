@@ -110,6 +110,14 @@ function buildCanonicalAuthProfile({
   return profile as UserAuthProfile & { createdAt?: unknown };
 }
 
+async function propertyIsHeldBy(propertyId: string, tenantId: string) {
+  if (!propertyId) {
+    return false;
+  }
+  const propertyDoc = await db.collection("properties").doc(propertyId).get();
+  return propertyDoc.exists && String(propertyDoc.get("currentTenantId") ?? "") === tenantId;
+}
+
 async function assertNoDuplicateActiveTenantEmail(email: string, expectedTenantId = "") {
   const tenantSnapshot = await db
     .collection("tenants")
@@ -822,7 +830,7 @@ export const updateTenantAdminProfile = onCall(async (request) => {
     { merge: true }
   );
 
-  if (previousPropertyId && previousPropertyId !== propertyId) {
+  if (previousPropertyId && previousPropertyId !== propertyId && await propertyIsHeldBy(previousPropertyId, tenantId)) {
     await db.collection("properties").doc(previousPropertyId).set(
       {
         currentTenantId: null,
@@ -848,7 +856,7 @@ export const updateTenantAdminProfile = onCall(async (request) => {
       role: "tenant",
       tenantId,
       displayName: fullName,
-      email,
+      email: email || String(linkedUserDoc.get("email") ?? ""),
       createdAt: linkedUserDoc.get("createdAt") ?? nowIso()
     });
     await linkedUserDoc.ref.set(
@@ -1207,6 +1215,7 @@ export const deactivateTenant = onCall(async (request) => {
 
   const email = String(tenant.email ?? "").trim().toLowerCase();
   const linkedUsers = await db.collection("users").where("tenantId", "==", tenantId).get();
+  const releaseProperty = await propertyIsHeldBy(propertyId, tenantId);
   const batch = db.batch();
   batch.set(tenantRef, {
     status: "inactive",
@@ -1215,7 +1224,7 @@ export const deactivateTenant = onCall(async (request) => {
     updatedAt: nowIso()
   }, { merge: true });
 
-  if (propertyId) {
+  if (releaseProperty) {
     batch.set(db.collection("properties").doc(propertyId), {
       currentTenantId: null,
       updatedAt: nowIso()
@@ -1278,9 +1287,10 @@ export const deleteTenantProfile = onCall(async (request) => {
 
   const email = String(tenant.email ?? "").trim().toLowerCase();
   const linkedUsers = await db.collection("users").where("tenantId", "==", tenantId).get();
+  const releaseProperty = await propertyIsHeldBy(propertyId, tenantId);
   const batch = db.batch();
 
-  if (propertyId) {
+  if (releaseProperty) {
     batch.set(db.collection("properties").doc(propertyId), {
       currentTenantId: null,
       updatedAt: nowIso()
