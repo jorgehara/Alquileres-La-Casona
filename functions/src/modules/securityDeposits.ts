@@ -166,7 +166,12 @@ export const regenerateSecurityDepositReceipt = onCall(async (request) => {
     throw error;
   }
   const oldPath = previous ? String(previous.pdfStoragePath ?? "") : "";
-  if (oldPath) {
+  const newPath = String(
+    (await receiptRef.get()).get("pdfStoragePath") ?? "",
+  );
+  // The path is deterministic: the new PDF already overwrote the old one, so
+  // deleting the old path would delete the new file.
+  if (oldPath && oldPath !== newPath) {
     await storage
       .bucket()
       .file(oldPath)

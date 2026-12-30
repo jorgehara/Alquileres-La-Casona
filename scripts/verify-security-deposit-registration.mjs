@@ -163,7 +163,7 @@ test("regenerating the receipt keeps its number, replaces the PDF and leaves an 
   assert.equal(rendered.length, 2);
   assert.equal(rendered[1].receiptNumber, before.receiptNumber);
   assert.equal(after.verificationCode, "LC-TEST0001");
-  assert.equal(deleted.length, 1, "the old PDF must be removed");
+  assert.ok(!deleted.includes(after.pdfStoragePath), "the freshly written PDF must never be deleted");
   assert.equal(saved.length, 2);
   const audit = [...store.values()].find((v) => v.action === "security_deposit.receipt_regenerated");
   assert.ok(audit, "audit entry");
