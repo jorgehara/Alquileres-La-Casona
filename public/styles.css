@@ -1638,6 +1638,21 @@ button {
   line-height: 1.42;
 }
 
+.tenant-admin-note {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.tenant-admin-note textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+.tenant-admin-note button {
+  justify-self: start;
+}
+
 .tenant-detail-note {
   margin: 0;
   color: var(--muted);

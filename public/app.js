@@ -5587,7 +5587,38 @@ async function handleUserPermanentDeletion(userId) {
   }
 }
 
+async function handleSaveTenantNote(button) {
+  const tenantId = button.dataset.saveTenantNote;
+  const input = elements.tenantList?.querySelector(`[data-tenant-note-input="${tenantId}"]`);
+  if (!tenantId || !input) {
+    setMessage("No se encontró el inquilino seleccionado.", "error");
+    return;
+  }
+  try {
+    button.setAttribute("disabled", "disabled");
+    await callWithClaimsRefreshRetry("saveTenantAdminNote", { tenantId, note: input.value });
+    await reloadScopedAdminOperation();
+    setMessage("Nota guardada.", "success");
+  } catch (error) {
+    console.error(error);
+    setMessage(
+      error?.code?.includes("invalid-argument")
+        ? "La nota es demasiado larga (máximo 2000 caracteres)."
+        : "No se pudo guardar la nota.",
+      "error",
+    );
+  } finally {
+    button.removeAttribute("disabled");
+  }
+}
+
 async function handleTenantContractAction(event) {
+  const saveNoteButton = event.target.closest("[data-save-tenant-note]");
+  if (saveNoteButton) {
+    await handleSaveTenantNote(saveNoteButton);
+    return;
+  }
+
   const welcomeButton = event.target.closest("[data-send-profile-email]");
   const paymentLinkButton = event.target.closest("[data-send-payment-link]");
   const dueReminderButton = event.target.closest("[data-send-due-reminder]");
@@ -7936,6 +7967,13 @@ function renderTenants() {
               <strong>${describeTenantRentSchedule(tenant)}</strong>
             </div>
           </div>
+          <div class="tenant-admin-note">
+            <label>
+              Nota interna (solo la ve la administración)
+              <textarea rows="3" maxlength="2000" data-tenant-note-input="${tenant.id}" placeholder="Ej.: pagó diciembre el 30/11 por transferencia; el pago del 29/12 corresponde a enero."></textarea>
+            </label>
+            <button class="ghost-action subtle-action small-button" type="button" data-save-tenant-note="${tenant.id}">Guardar nota</button>
+          </div>
           <p class="tenant-detail-note">Desde esta ficha podés editar el inquilino, revisar su historial y gestionar el contrato cuando haga falta.</p>
           <div class="entity-card-actions tenant-card-actions">
             <div class="tenant-primary-actions">
@@ -7986,6 +8024,10 @@ function renderTenants() {
         })
         .join("")
     : buildEmptyState("Todavía no hay inquilinos cargados para este alcance.");
+  elements.tenantList.querySelectorAll("[data-tenant-note-input]").forEach((input) => {
+    const tenant = state.tenants.find((item) => item.id === input.dataset.tenantNoteInput);
+    input.value = tenant?.adminNote || "";
+  });
 }
 
 function renderCharges() {

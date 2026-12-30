@@ -6,6 +6,7 @@ import {
   transferBlockToOwnerScope,
 } from "../lib/auth.js";
 import { deriveChargeState } from "../lib/chargeState.js";
+import { attachAdminNotes } from "./tenantNotes.js";
 
 type ScopedOwner = "all" | "enzo" | "ivo";
 
@@ -163,6 +164,7 @@ export const getScopedAdminDataset = onCall(async (request) => {
     rentAdjustmentsSnapshot,
     rentAdjustmentPoliciesSnapshot,
     generalSettingsSnapshot,
+    tenantNotesSnapshot,
   ] = await Promise.all([
     db.collection("properties").get(),
     db.collection("tenants").get(),
@@ -178,6 +180,7 @@ export const getScopedAdminDataset = onCall(async (request) => {
       .get(),
     db.collection("rentAdjustmentPolicies").get(),
     db.collection("settings").doc("general").get(),
+    db.collection("tenantNotes").get(),
   ]);
 
   const allProperties = propertiesSnapshot.docs.map((doc) =>
@@ -217,9 +220,12 @@ export const getScopedAdminDataset = onCall(async (request) => {
 
   const propertyIds = new Set(properties.map((property) => property.id));
 
-  const tenants = tenantsSnapshot.docs
-    .map((doc) => mapSnapshotDoc<Record<string, unknown>>(doc))
-    .filter((tenant) => propertyIds.has(String(tenant.propertyId ?? "")));
+  const tenants = attachAdminNotes(
+    tenantsSnapshot.docs
+      .map((doc) => mapSnapshotDoc<Record<string, unknown>>(doc))
+      .filter((tenant) => propertyIds.has(String(tenant.propertyId ?? ""))),
+    tenantNotesSnapshot.docs.map((doc) => mapSnapshotDoc<Record<string, unknown>>(doc)),
+  );
 
   const tenantIds = new Set(tenants.map((tenant) => tenant.id));
   const tenantsById = new Map(tenants.map((tenant) => [tenant.id, tenant]));

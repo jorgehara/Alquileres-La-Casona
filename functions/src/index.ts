@@ -24,6 +24,7 @@ export {
   checkBootstrapEligibility,
   bootstrapInitialAdmin,
 } from "./modules/tenants.js";
+export { saveTenantAdminNote } from "./modules/tenantNotes.js";
 export {
   generateMonthlyCharges,
   ensureTenantCurrentCharge,
