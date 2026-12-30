@@ -35,6 +35,7 @@ function setup({ pdfFails = false, tenantPropertyId = "property-1" } = {}) {
       store.set(`${name}/${id}`, value);
     },
     set: async (value) => store.set(`${name}/${id}`, { ...(store.get(`${name}/${id}`) ?? {}), ...value }),
+    delete: async () => { store.delete(`${name}/${id}`); },
   });
   store.set("tenants/tenant-1", { fullName: "Ana Prueba", dni: "30111222", propertyId: tenantPropertyId });
   store.set("properties/property-1", { name: "Departamento 1", transferBlock: "block_1" });
@@ -50,7 +51,8 @@ function setup({ pdfFails = false, tenantPropertyId = "property-1" } = {}) {
       }),
   };
   const saved = [];
-  const storage = { bucket: () => ({ name: "bucket-test", file: (path) => ({ save: async (buffer) => { saved.push(path); } }) }) };
+  const deleted = [];
+  const storage = { bucket: () => ({ name: "bucket-test", file: (path) => ({ save: async (buffer) => { saved.push(path); }, delete: async () => { deleted.push(path); } }) }) };
   class PDFDocument {
     constructor() {
       this.handlers = {};
@@ -85,9 +87,9 @@ function setup({ pdfFails = false, tenantPropertyId = "property-1" } = {}) {
       };
     },
   });
-  const registerSecurityDeposit = vm.runInContext(`${compiled}\nregisterSecurityDeposit`, context);
+  const { registerSecurityDeposit, regenerateSecurityDepositReceipt } = vm.runInContext(`${compiled}\n({ registerSecurityDeposit, regenerateSecurityDepositReceipt })`, context);
   const request = (data) => ({ data, auth: { uid: "admin-1", token: { email: "admin@example.test" } } });
-  return { store, saved, scopeChecks, rendered, run: (data) => registerSecurityDeposit(request(data)) };
+  return { store, saved, deleted, scopeChecks, rendered, run: (data) => registerSecurityDeposit(request(data)), regenerate: (data) => regenerateSecurityDepositReceipt(request(data)) };
 }
 
 const base = {
@@ -146,6 +148,49 @@ test("the deposit receipt is verifiable like a rent receipt: designed PDF, QR an
   const receipt = [...store.entries()].find(([k]) => k.startsWith("rentReceipts/securityDeposit_"))[1];
   assert.equal(receipt.verificationCode, "LC-TEST0001");
   assert.match(receipt.verificationUrl, /verificar-comprobante\.html\?code=LC-TEST0001$/);
+});
+
+test("regenerating the receipt keeps its number, replaces the PDF and leaves an audit entry", async () => {
+  const { store, saved, deleted, scopeChecks, rendered, run, regenerate } = setup();
+  const first = await run(base);
+  const before = store.get(`rentReceipts/${first.receiptId}`);
+  scopeChecks.length = 0;
+  const result = await regenerate({ depositId: first.depositId });
+  assert.equal(result.ok, true);
+  assert.deepEqual(scopeChecks, ["property-1"]);
+  const after = store.get(`rentReceipts/${first.receiptId}`);
+  assert.equal(after.receiptNumber, before.receiptNumber, "the receipt number must not change");
+  assert.equal(rendered.length, 2);
+  assert.equal(rendered[1].receiptNumber, before.receiptNumber);
+  assert.equal(after.verificationCode, "LC-TEST0001");
+  assert.equal(deleted.length, 1, "the old PDF must be removed");
+  assert.equal(saved.length, 2);
+  const audit = [...store.values()].find((v) => v.action === "security_deposit.receipt_regenerated");
+  assert.ok(audit, "audit entry");
+  assert.equal(audit.entityId, first.depositId);
+  assert.equal(audit.metadata.receiptNumber, before.receiptNumber);
+});
+
+test("regenerating an unknown deposit is rejected and nothing changes", async () => {
+  const { store, rendered, regenerate } = setup();
+  const sizeBefore = store.size;
+  await assert.rejects(() => regenerate({ depositId: "nope" }), (e) => e.code === "not-found");
+  await assert.rejects(() => regenerate({}), (e) => e.code === "invalid-argument");
+  assert.equal(store.size, sizeBefore);
+  assert.equal(rendered.length, 0);
+});
+
+test("a failed regeneration keeps the previous receipt", async () => {
+  const ok = setup();
+  const first = await ok.run(base);
+  const original = ok.store.get(`rentReceipts/${first.receiptId}`);
+  // A harness whose renderer fails, seeded with the receipt that already exists.
+  const failing = setup({ pdfFails: true });
+  const seeded = failing.store;
+  seeded.set(`securityDeposits/dep-1`, { tenantId: "tenant-1", propertyId: "property-1", amount: 400000, paymentMethod: "efectivo", effectiveDate: "2026-12-05", note: "" });
+  seeded.set(`rentReceipts/securityDeposit_dep-1`, { ...original });
+  await assert.rejects(() => failing.regenerate({ depositId: "dep-1" }));
+  assert.equal(JSON.stringify(seeded.get("rentReceipts/securityDeposit_dep-1")), JSON.stringify(original));
 });
 
 test("replaying the same key and data does not create a second deposit", async () => {

@@ -71,6 +71,7 @@ function loadAdmin() {
     renderTenants: noop,
     renderMessageTenantOptions: noop,
     renderSummary: noop,
+    renderSecurityDepositReceipts: noop,
     renderCharges: noop,
     renderChargeRentUpdateSuite: noop,
     renderAdminPaymentReview: noop,
@@ -286,4 +287,63 @@ test("a failed deactivation says so and does not claim success", async () => {
   assert.equal(messages.at(-1).type, "error");
   assert.match(messages.at(-1).text, /dar de baja/);
   assert.equal(counts().reloads, 0);
+});
+
+test("only deposit receipts are listed for regeneration, newest first, with their deposit id", () => {
+  const source = extract("securityDepositReceiptRows");
+  assert.notEqual(source, "", "securityDepositReceiptRows must exist");
+  const rows = vm.runInNewContext(`${source}\nsecurityDepositReceiptRows`, {
+    sortByCreatedAtDesc: (a, b) => String(b.issuedAt).localeCompare(String(a.issuedAt)),
+  });
+  const result = rows([
+    { receiptType: "security_deposit", depositId: "d1", receiptNumber: "DG-1", tenantName: "Ana", apartmentLabel: "Depto 1", amount: 100, pdfUrl: "u1", issuedAt: "2026-12-01" },
+    { receiptNumber: "REC-1", paymentId: "p1", issuedAt: "2026-12-05" },
+    { receiptType: "security_deposit", depositId: "d2", receiptNumber: "DG-2", tenantName: "Bruno", apartmentLabel: "Depto 2", amount: 200, pdfUrl: "u2", issuedAt: "2026-12-09" },
+  ]);
+  assert.equal(JSON.stringify(result.map((row) => row.depositId)), JSON.stringify(["d2", "d1"]));
+  assert.equal(result[0].receiptNumber, "DG-2");
+});
+
+async function regenerateDepositReceipt({ failOn = false, admin = true } = {}) {
+  const calls = [];
+  const messages = [];
+  let reloads = 0;
+  const button = { disabled: false, dataset: { regenerateDepositReceipt: "d1" } };
+  const context = {
+    console,
+    isAdminRole: () => admin,
+    window: { confirm: () => true },
+    callWithClaimsRefreshRetry: async (name, payload) => {
+      calls.push({ name, payload });
+      if (failOn) throw new Error("boom");
+      return { data: { ok: true } };
+    },
+    reloadScopedAdminOperation: async () => { reloads += 1; },
+    setMessage: (text, type) => messages.push({ text, type }),
+  };
+  const handler = vm.runInNewContext(`${extract("handleSecurityDepositReceiptAction")}\nhandleSecurityDepositReceiptAction`, context);
+  await handler({ target: { closest: (selector) => (selector === "[data-regenerate-deposit-receipt]" ? button : null) } });
+  return { calls, messages, reloads, button };
+}
+
+test("regenerating a deposit receipt calls the backend, reloads and confirms", async () => {
+  const { calls, messages, reloads, button } = await regenerateDepositReceipt();
+  assert.equal(JSON.stringify(calls), JSON.stringify([{ name: "regenerateSecurityDepositReceipt", payload: { depositId: "d1" } }]));
+  assert.equal(reloads, 1);
+  assert.match(messages.at(-1).text, /Recibo regenerado/);
+  assert.equal(button.disabled, false);
+});
+
+test("a failed regeneration says so and re-enables the button", async () => {
+  const { messages, reloads, button } = await regenerateDepositReceipt({ failOn: true });
+  assert.equal(messages.at(-1).type, "error");
+  assert.match(messages.at(-1).text, /No se pudo regenerar/);
+  assert.equal(reloads, 0);
+  assert.equal(button.disabled, false);
+});
+
+test("only administrators can regenerate a deposit receipt", async () => {
+  const { calls, messages } = await regenerateDepositReceipt({ admin: false });
+  assert.equal(calls.length, 0);
+  assert.equal(messages.at(-1).type, "error");
 });

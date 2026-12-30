@@ -127,7 +127,74 @@ export const registerSecurityDeposit = onCall(async (request) => {
   }
 });
 
-export async function generateSecurityDepositReceipt(depositId: string) {
+export const regenerateSecurityDepositReceipt = onCall(async (request) => {
+  const actor = await requireRole(request, ["admin", "superadmin"]);
+  const depositId = String(request.data?.depositId ?? "").trim();
+  if (!depositId) {
+    throw new HttpsError("invalid-argument", "depositId es obligatorio.");
+  }
+  const depositDoc = await db
+    .collection("securityDeposits")
+    .doc(depositId)
+    .get();
+  if (!depositDoc.exists) {
+    throw new HttpsError("not-found", "No existe el depósito indicado.");
+  }
+  const propertyId = String(depositDoc.get("propertyId") ?? "");
+  await assertOwnerScopeAccess(request, propertyId);
+
+  const receiptRef = db
+    .collection("rentReceipts")
+    .doc(`securityDeposit_${depositId}`);
+  const existing = await receiptRef.get();
+  const previous = existing.exists ? (existing.data() ?? {}) : null;
+  const receiptNumber = previous ? String(previous.receiptNumber ?? "") : "";
+
+  // Generate first: if rendering fails, the previous receipt is still in place.
+  if (previous) {
+    await receiptRef.delete();
+  }
+  let receipt: { receiptId: string; pdfUrl: string };
+  try {
+    receipt = await generateSecurityDepositReceipt(depositId, {
+      receiptNumber: receiptNumber || undefined,
+    });
+  } catch (error) {
+    if (previous) {
+      await receiptRef.set(previous);
+    }
+    throw error;
+  }
+  const oldPath = previous ? String(previous.pdfStoragePath ?? "") : "";
+  if (oldPath) {
+    await storage
+      .bucket()
+      .file(oldPath)
+      .delete()
+      .catch(() => null);
+  }
+  await db
+    .collection("auditLogs")
+    .doc()
+    .create({
+      action: "security_deposit.receipt_regenerated",
+      entityType: "securityDeposit",
+      entityId: depositId,
+      summary: "Recibo de depósito de garantía regenerado",
+      actorUid: request.auth?.uid ?? actor.uid,
+      actorEmail: String(
+        request.auth?.token.email ?? actor.profile.email ?? "",
+      ),
+      createdAt: nowIso(),
+      metadata: { receiptNumber, propertyId },
+    });
+  return { ok: true, receiptId: receipt.receiptId, pdfUrl: receipt.pdfUrl };
+});
+
+export async function generateSecurityDepositReceipt(
+  depositId: string,
+  options: { receiptNumber?: string } = {},
+) {
   const depositDoc = await db
     .collection("securityDeposits")
     .doc(depositId)
@@ -155,7 +222,9 @@ export async function generateSecurityDepositReceipt(depositId: string) {
   const tenantDni = String(tenant.dni ?? "").trim();
   const apartmentLabel = String(property.name ?? deposit.propertyId);
   const issuedAt = nowIso();
-  const receiptNumber = `DG-${issuedAt.slice(0, 10).replace(/-/g, "")}-${depositId.slice(0, 6).toUpperCase()}`;
+  const receiptNumber =
+    options.receiptNumber ||
+    `DG-${issuedAt.slice(0, 10).replace(/-/g, "")}-${depositId.slice(0, 6).toUpperCase()}`;
   const { pdf, verificationCode, verificationUrl } = await renderSecurityDepositReceipt({
     receiptNumber,
     issuedAt,

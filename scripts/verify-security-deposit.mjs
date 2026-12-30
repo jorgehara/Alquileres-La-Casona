@@ -7,4 +7,7 @@ assert.match(source, /collection\("securityDepositIdempotency"\)/);
 assert.match(source, /RECIBO DE DEPÓSITO DE GARANTÍA/);
 assert.doesNotMatch(source, /chargeId/);
 assert.match(source, /assertOwnerScopeAccess/);
+const index = fs.readFileSync("functions/src/index.ts", "utf8");
+assert.match(index, /regenerateSecurityDepositReceipt[^;]*securityDeposits\.js/, "the regenerate callable must be exported from the functions index");
+assert.match(index, /registerSecurityDeposit[^;]*securityDeposits\.js/);
 console.log("security deposit invariants: ok");

@@ -2192,6 +2192,8 @@ function ensureSecurityDepositSection() {
         <div class="auth-actions"><button class="primary-action" type="submit">Registrar y generar recibo</button></div>
       </form>
       <div id="security-deposit-result" class="panel-meta" aria-live="polite"></div>
+      <h4 class="section-subtitle">Recibos de depósito emitidos</h4>
+      <div id="security-deposit-receipts" class="panel-meta"></div>
     `;
     if (anchorSection) {
       anchorSection.insertAdjacentElement("afterend", section);
@@ -2205,7 +2207,12 @@ function ensureSecurityDepositSection() {
     form.dataset.bound = "true";
     form.addEventListener("submit", handleSecurityDepositSubmit);
   }
+  if (section.dataset.receiptActionsBound !== "true") {
+    section.dataset.receiptActionsBound = "true";
+    section.addEventListener("click", handleSecurityDepositReceiptAction);
+  }
   renderSecurityDepositOptions();
+  renderSecurityDepositReceipts();
   const dateInput = section.querySelector('[name="effectiveDate"]');
   if (dateInput && !dateInput.value) {
     dateInput.value = todayLocalDate();
@@ -2216,6 +2223,92 @@ function renderSecurityDepositOptions() {
   const tenantSelect = document.querySelector("#security-deposit-tenant-select");
   if (tenantSelect) {
     fillSelectKeepingValue(tenantSelect, buildAdminTenantUnitOptions());
+  }
+}
+
+function securityDepositReceiptRows(receipts) {
+  return [...(receipts || [])]
+    .filter((receipt) => receipt.receiptType === "security_deposit")
+    .sort(sortByCreatedAtDesc)
+    .map((receipt) => ({
+      depositId: receipt.depositId || "",
+      receiptNumber: receipt.receiptNumber || "",
+      tenantName: receipt.tenantName || "",
+      apartmentLabel: receipt.apartmentLabel || "",
+      amount: receipt.amount ?? 0,
+      pdfUrl: receipt.pdfUrl || "",
+    }));
+}
+
+function renderSecurityDepositReceipts() {
+  const panel = document.querySelector("#security-deposit-receipts");
+  if (!panel) {
+    return;
+  }
+  const rows = securityDepositReceiptRows(state.rentReceipts);
+  panel.replaceChildren();
+  if (!rows.length) {
+    panel.textContent = "Todavía no hay recibos de depósito emitidos.";
+    return;
+  }
+  rows.forEach((row) => {
+    const item = document.createElement("div");
+    item.className = "entity-card";
+    const title = document.createElement("strong");
+    title.textContent = `${row.tenantName} · ${row.apartmentLabel}`;
+    const detail = document.createElement("p");
+    detail.textContent = `${row.receiptNumber} · ${formatCurrency(row.amount)}`;
+    item.append(title, detail);
+    if (row.pdfUrl) {
+      const view = document.createElement("a");
+      view.className = "ghost-action small-button";
+      view.href = row.pdfUrl;
+      view.target = "_blank";
+      view.rel = "noopener";
+      view.textContent = "Ver recibo";
+      item.append(view);
+    }
+    if (row.depositId) {
+      const regenerate = document.createElement("button");
+      regenerate.type = "button";
+      regenerate.className = "ghost-action small-button";
+      regenerate.dataset.regenerateDepositReceipt = row.depositId;
+      regenerate.textContent = "Regenerar recibo";
+      item.append(regenerate);
+    }
+    panel.append(item);
+  });
+}
+
+async function handleSecurityDepositReceiptAction(event) {
+  const button = event.target.closest("[data-regenerate-deposit-receipt]");
+  if (!button) {
+    return;
+  }
+  if (!isAdminRole()) {
+    setMessage("Solo administración puede regenerar recibos.", "error");
+    return;
+  }
+  if (
+    !window.confirm(
+      "Se vuelve a emitir el recibo con el diseño actual. Conserva el mismo número. ¿Continuar?",
+    )
+  ) {
+    return;
+  }
+  try {
+    button.disabled = true;
+    setMessage("Regenerando recibo...");
+    await callWithClaimsRefreshRetry("regenerateSecurityDepositReceipt", {
+      depositId: button.dataset.regenerateDepositReceipt,
+    });
+    await reloadScopedAdminOperation();
+    setMessage("Recibo regenerado.");
+  } catch (error) {
+    console.error(error);
+    setMessage("No se pudo regenerar el recibo.", "error");
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -4015,6 +4108,7 @@ async function loadScopedAdminDataset(currentScope) {
     renderManualChargeOptions();
     renderCashPaymentOptions();
     renderSecurityDepositOptions();
+    renderSecurityDepositReceipts();
     renderSummary();
     renderCharges();
     renderChargeRentUpdateSuite();
@@ -4053,6 +4147,7 @@ async function loadScopedAdminDataset(currentScope) {
     renderManualChargeOptions();
     renderCashPaymentOptions();
     renderSecurityDepositOptions();
+    renderSecurityDepositReceipts();
     renderSummary();
     renderCharges();
     renderChargeRentUpdateSuite();
