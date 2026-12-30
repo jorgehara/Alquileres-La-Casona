@@ -111,6 +111,18 @@ export const createManualCharge = onCall(async (request) => {
     );
   }
 
+  // A manual charge that is already overdue would start accruing late fees
+  // the moment it is created, so it is rejected. Dates are Argentina time.
+  const argentinaToday = new Date(Date.parse(nowIso()) - 3 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10);
+  if (dueDate < argentinaToday) {
+    throw new HttpsError(
+      "invalid-argument",
+      "La fecha de vencimiento ya pasó: el cargo nacería vencido y con recargo. Elegí el mes que se cobra y una fecha futura.",
+    );
+  }
+
   const tenantDoc = await db.collection("tenants").doc(tenantId).get();
   if (!tenantDoc.exists) {
     throw new HttpsError("not-found", "No existe el inquilino indicado.");

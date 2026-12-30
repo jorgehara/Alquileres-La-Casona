@@ -448,6 +448,59 @@ select {
   color: #f8fbf8;
   transform: translateX(2px);
 }
+.nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nav-group-toggle {
+  border: 0;
+  border-radius: min(var(--button-radius), 14px);
+  min-height: calc(var(--control-height) - 6px);
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: transparent;
+  color: rgba(238, 244, 239, 0.72);
+  cursor: pointer;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.nav-group-toggle::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
+  transition: transform 160ms ease;
+}
+
+.nav-group-toggle[aria-expanded="true"]::after {
+  transform: rotate(-135deg);
+}
+
+.nav-group-toggle:hover,
+.nav-group-toggle:focus-visible,
+.nav-group-toggle[aria-expanded="true"] {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fbf8;
+}
+
+.nav-group-items {
+  display: none;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 12px;
+}
+
+.nav-group-toggle[aria-expanded="true"] + .nav-group-items {
+  display: flex;
+}
+
 .nav-item:focus-visible {
   outline: 2px solid #f8fbf8;
   outline-offset: -2px;

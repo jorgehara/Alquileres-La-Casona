@@ -35,7 +35,7 @@ const charges = [
   { id: "c2", tenantId: "t2", period: "2026-11", status: "pending", total: 100, dueDate: "2026-12-10" },
 ];
 
-function loadAdmin() {
+function loadAdmin(extraCharges = []) {
   const selects = {
     contingency: new FakeSelect(),
     manual: new FakeSelect(),
@@ -57,7 +57,7 @@ function loadAdmin() {
       querySelector: (query) => (query === "#security-deposit-tenant-select" ? selects.deposit : null),
     },
     callWithClaimsRefreshRetry: async () => ({
-      data: { tenants, charges: charges.map((c) => ({ ...c })), properties: [] },
+      data: { tenants, charges: [...charges, ...extraCharges].map((c) => ({ ...c })), properties: [] },
     }),
     getScopedTenants: () => context.state.tenants,
     resolveDateSortValue: () => 0,
@@ -346,4 +346,166 @@ test("only administrators can regenerate a deposit receipt", async () => {
   const { calls, messages } = await regenerateDepositReceipt({ admin: false });
   assert.equal(calls.length, 0);
   assert.equal(messages.at(-1).type, "error");
+});
+
+class FakeEl {
+  constructor(tag) {
+    this.tag = tag;
+    this.dataset = {};
+    this.children = [];
+    this.parent = null;
+    this.attrs = {};
+    this.handlers = {};
+    this.classes = new Set();
+    this.classList = {
+      add: (c) => this.classes.add(c),
+      contains: (c) => this.classes.has(c),
+      toggle: (c, on) => (on === undefined ? !this.classes.has(c) : on) ? this.classes.add(c) : this.classes.delete(c),
+    };
+  }
+  set className(v) { this.classes = new Set(String(v).split(/\s+/).filter(Boolean)); }
+  get className() { return [...this.classes].join(" "); }
+  append(...nodes) { nodes.forEach((n) => { n.parent?.children.splice(n.parent.children.indexOf(n), 1); n.parent = this; this.children.push(n); }); }
+  insertAdjacentElement(where, node) {
+    node.parent?.children.splice(node.parent.children.indexOf(node), 1);
+    const siblings = this.parent.children;
+    siblings.splice(siblings.indexOf(this) + (where === "afterend" ? 1 : 0), 0, node);
+    node.parent = this.parent;
+  }
+  querySelector(q) {
+    const cls = /^\.([\w-]+)/.exec(q)?.[1];
+    const walk = (n) => n.children.flatMap((c) => [c, ...walk(c)]);
+    return walk(this).find((e) => e.classes.has(cls)) ?? null;
+  }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  addEventListener(type, fn) { this.handlers[type] = fn; }
+  click() { this.handlers.click?.(); }
+}
+
+function loadNavGroup() {
+  const nav = new FakeEl("nav");
+  const targets = ["comprobantes", "contingencia", "cargo-manual", "pago-efectivo", "deposito-garantia", "unidades"];
+  const buttons = Object.fromEntries(targets.map((t) => {
+    const b = new FakeEl("button");
+    b.className = "nav-item";
+    b.dataset.navTarget = t;
+    nav.append(b);
+    return [t, b];
+  }));
+  const all = () => {
+    const out = [];
+    const walk = (n) => { out.push(n); n.children.forEach(walk); };
+    walk(nav);
+    return out;
+  };
+  const document = {
+    createElement: (tag) => new FakeEl(tag),
+    querySelector: (q) => {
+      const nt = /data-nav-target="([^"]+)"/.exec(q);
+      if (nt) return all().find((e) => e.dataset.navTarget === nt[1] && e.classes.has("nav-item")) ?? null;
+      if (q.includes("nav-group")) return all().find((e) => e.classes.has("nav-group")) ?? null;
+      return null;
+    },
+  };
+  const context = { document };
+  vm.createContext(context);
+  vm.runInContext(`${extract("registerNavTargets")}\n${extract("ensureRegisterNavGroup")}\n${extract("syncRegisterNavGroup")}\nthis.ensureRegisterNavGroup = ensureRegisterNavGroup; this.syncRegisterNavGroup = syncRegisterNavGroup;`, context);
+  return { nav, buttons, context, all };
+}
+
+test("the four register entries live in one collapsible Registrar group", () => {
+  const { nav, buttons, context, all } = loadNavGroup();
+  context.ensureRegisterNavGroup();
+  context.ensureRegisterNavGroup();
+  const groups = all().filter((e) => e.classes.has("nav-group"));
+  assert.equal(groups.length, 1, "created once even when called twice");
+  const toggle = all().find((e) => e.classes.has("nav-group-toggle"));
+  assert.match(toggle.textContent, /Registrar/);
+  assert.equal(groups[0].parent, nav);
+  const items = all().find((e) => e.classes.has("nav-group-items"));
+  assert.equal(
+    JSON.stringify(items.children.map((c) => c.dataset.navTarget)),
+    JSON.stringify(["cargo-manual", "deposito-garantia", "pago-efectivo", "contingencia"]),
+  );
+  assert.equal(JSON.stringify(nav.children.map((c) => c.dataset.navTarget ?? "group")), JSON.stringify(["comprobantes", "group", "unidades"]));
+  assert.equal(toggle.attrs["aria-expanded"], "false");
+  toggle.click();
+  assert.equal(toggle.attrs["aria-expanded"], "true");
+  assert.ok(buttons["cargo-manual"]);
+});
+
+test("the Registrar group opens by itself when one of its entries is the active section", () => {
+  const { buttons, context, all } = loadNavGroup();
+  context.ensureRegisterNavGroup();
+  const toggle = all().find((e) => e.classes.has("nav-group-toggle"));
+  buttons["pago-efectivo"].classList.add("active");
+  context.syncRegisterNavGroup();
+  assert.equal(toggle.attrs["aria-expanded"], "true");
+});
+
+test("the group is not built until every register entry exists", () => {
+  const { buttons, context, all } = loadNavGroup();
+  buttons["contingencia"].parent.children.splice(buttons["contingencia"].parent.children.indexOf(buttons["contingencia"]), 1);
+  context.ensureRegisterNavGroup();
+  assert.equal(all().filter((e) => e.classes.has("nav-group")).length, 0);
+});
+
+async function submitManualCharge({ month = "2026-12", failCode = "" } = {}) {
+  const calls = [];
+  const messages = [];
+  const form = {
+    tenantId: { value: "t1" },
+    period: { value: month },
+    dueDate: { value: "2027-01-10" },
+    amount: { value: "380000" },
+    reason: { value: "cuota faltante" },
+    reset: () => {},
+  };
+  const context = {
+    console,
+    isAdminRole: () => true,
+    callWithClaimsRefreshRetry: async (name, payload) => {
+      calls.push({ name, payload });
+      if (failCode) throw Object.assign(new Error("x"), { code: failCode, message: "La fecha de vencimiento ya pasó: detalle" });
+      return { data: { ok: true } };
+    },
+    reloadScopedAdminOperation: async () => {},
+    setMessage: (text, type) => messages.push({ text, type }),
+  };
+  const src = `${extract("addMonthsToPeriod")}\n${extract("handleManualChargeSubmit")}\nhandleManualChargeSubmit`;
+  await vm.runInNewContext(src, context)({ preventDefault() {}, currentTarget: form });
+  return { calls, messages };
+}
+
+test("the manual charge form takes the collection month and stores the accrual period before it", async () => {
+  const { calls } = await submitManualCharge({ month: "2026-12" });
+  assert.equal(calls[0].payload.period, "2026-11");
+  const january = await submitManualCharge({ month: "2027-01" });
+  assert.equal(january.calls[0].payload.period, "2026-12");
+});
+
+test("a rejected past due date shows the server explanation", async () => {
+  const { messages } = await submitManualCharge({ failCode: "functions/invalid-argument" });
+  assert.equal(messages.at(-1).type, "error");
+  assert.match(messages.at(-1).text, /ya pasó/);
+});
+
+test("cash payment lists charges under review as disabled entries that point to Comprobantes", async () => {
+  const review = { id: "c9", tenantId: "t2", period: "2026-10", status: "in_review", total: 50, dueDate: "2026-11-10" };
+  const { load, selects } = loadAdmin([review]);
+  await load("enzo");
+  selects.cashTenant.value = "t2";
+  await load("enzo");
+  const html = selects.cashCharge.innerHTML;
+  assert.match(html, /<option value="c9"[^>]*disabled[^>]*>[^<]*en revisión[^<]*Comprobantes/);
+  assert.equal(selects.cashCharge.value, "c2", "the open charge stays the default choice");
+});
+
+test("a tenant whose only charge is under review has nothing selectable for cash", async () => {
+  const review = { id: "c9", tenantId: "t1", period: "2026-10", status: "in_review", total: 50, dueDate: "2026-11-10" };
+  const { load, selects } = loadAdmin([review]);
+  await load("enzo");
+  assert.match(selects.cashCharge.innerHTML, /No hay obligaciones pendientes/);
+  assert.match(selects.cashCharge.innerHTML, /en revisión/);
+  assert.equal(selects.cashCharge.value, "");
 });

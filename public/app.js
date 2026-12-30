@@ -1306,6 +1306,7 @@ function enhancePrivateShellLayout() {
     ensureManualChargeSection();
     ensureCashPaymentSection();
     ensureSecurityDepositSection();
+    ensureRegisterNavGroup();
     ensureChargeRentUpdateSuite();
     ensureChargesSectionExperience();
     ensureAdminUserScopeControls();
@@ -1768,6 +1769,60 @@ function ensureAdminContingencySection() {
   renderAdminContingencyOptions();
 }
 
+function registerNavTargets() {
+  return ["cargo-manual", "deposito-garantia", "pago-efectivo", "contingencia"];
+}
+
+function ensureRegisterNavGroup() {
+  if (document.querySelector('.nav-group[data-nav-group="registrar"]')) {
+    return;
+  }
+  const buttons = registerNavTargets().map((target) =>
+    document.querySelector(`.nav-item[data-nav-target="${target}"]`),
+  );
+  if (buttons.some((button) => !button)) {
+    return;
+  }
+
+  const group = document.createElement("div");
+  group.className = "nav-group";
+  group.dataset.navGroup = "registrar";
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "nav-group-toggle";
+  toggle.textContent = "Registrar";
+  toggle.setAttribute("aria-expanded", "false");
+  const items = document.createElement("div");
+  items.className = "nav-group-items";
+
+  buttons[0].insertAdjacentElement("beforebegin", group);
+  group.append(toggle, items);
+  items.append(...buttons);
+  toggle.addEventListener("click", () => {
+    const open = group.dataset.open !== "true";
+    toggle.setAttribute("aria-expanded", String(open));
+    group.dataset.open = String(open);
+  });
+  syncRegisterNavGroup();
+}
+
+function syncRegisterNavGroup() {
+  const group = document.querySelector('.nav-group[data-nav-group="registrar"]');
+  if (!group) {
+    return;
+  }
+  const hasActive = registerNavTargets().some((target) =>
+    document
+      .querySelector(`.nav-item[data-nav-target="${target}"]`)
+      ?.classList.contains("active"),
+  );
+  if (hasActive) {
+    const toggle = group.querySelector(".nav-group-toggle");
+    toggle?.setAttribute("aria-expanded", "true");
+    group.dataset.open = "true";
+  }
+}
+
 function ensureManualChargeSection() {
   if (!elements.appShell) {
     return;
@@ -1816,7 +1871,7 @@ function ensureManualChargeSection() {
         <div>
           <p class="section-label">Cobro excepcional</p>
           <h3>Cargo manual del mes</h3>
-          <p class="section-description">Creá un cobro mensual puntual cuando la generación automática no dejó una cuota disponible para operar.</p>
+          <p class="section-description">Creá el cobro de un mes puntual cuando la generación automática no dejó una cuota. Elegí el mes en que se cobra y una fecha de vencimiento futura; revisá antes que no exista ya ese cobro en Cobros.</p>
         </div>
       </div>
       <form id="manual-charge-form" class="form-card settings-form">
@@ -1825,7 +1880,7 @@ function ensureManualChargeSection() {
           <select id="manual-charge-tenant-select" name="tenantId" required></select>
         </label>
         <label>
-          Período
+          Mes de cobro
           <input name="period" type="month" required />
         </label>
         <label>
@@ -2020,7 +2075,19 @@ function renderCashPaymentCharges() {
         )
         .join("")
     : `<option value="">No hay obligaciones pendientes</option>`;
-  fillSelectKeepingValue(elements.cashPaymentChargeSelect, options);
+  // A charge under review already has a reported payment: it cannot take a
+  // cash payment, so it is shown disabled and pointed at Comprobantes.
+  const underReview = (state.charges || [])
+    .filter(
+      (charge) =>
+        charge.tenantId === tenantId && String(charge.status || "") === "in_review",
+    )
+    .map(
+      (charge) =>
+        `<option value="${charge.id}" disabled>${chargeMonthKey(charge.period) || "Sin período"} - ${formatCurrency(charge.total || 0)} (en revisión: aprobalo en Comprobantes)</option>`,
+    )
+    .join("");
+  fillSelectKeepingValue(elements.cashPaymentChargeSelect, options + underReview);
   syncCashPaymentAmount();
 }
 
@@ -9582,7 +9649,9 @@ async function handleManualChargeSubmit(event) {
     setMessage("Creando cargo manual...");
     await callWithClaimsRefreshRetry("createManualCharge", {
       tenantId,
-      period,
+      // The form asks for the collection month; the stored period is the
+      // accrual month right before it.
+      period: addMonthsToPeriod(period, -1),
       dueDate,
       amount,
       reason,
@@ -9597,8 +9666,10 @@ async function handleManualChargeSubmit(event) {
     console.error(error);
     setMessage(
       error?.code?.includes("already-exists")
-        ? "Ya existe un cobro para ese inquilino y período."
-        : "No se pudo crear el cargo manual.",
+        ? "Ya existe un cobro para ese inquilino y mes."
+        : error?.code?.includes("invalid-argument") && error?.message
+          ? error.message
+          : "No se pudo crear el cargo manual.",
       "error",
     );
   }
@@ -10125,6 +10196,7 @@ function setActiveSection(sectionName, options = {}) {
     section.classList.toggle("active", section.dataset.section === sectionName);
   });
 
+  syncRegisterNavGroup();
   setMobileNavOpen(false);
   updateSectionBackButton();
 }
