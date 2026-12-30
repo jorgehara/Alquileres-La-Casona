@@ -12,6 +12,7 @@ type RegisterCashPaymentInput = {
   effectivePaidAt: string;
   idempotencyKey: string;
   reason?: string;
+  paymentChannel?: string;
   actorUid: string;
   actorEmail: string;
 };
@@ -52,6 +53,7 @@ export const registerCashPayment = onCall(async (request) => {
       effectivePaidAt,
       idempotencyKey,
       reason: String(data.reason ?? "").trim(),
+      paymentChannel: String(data.paymentChannel ?? "").trim(),
       actorUid: request.auth?.uid ?? actor.uid,
       actorEmail: String(request.auth?.token.email ?? actor.profile.email ?? ""),
     },
@@ -104,6 +106,7 @@ export async function registerCashPaymentRecord(
   input: RegisterCashPaymentInput,
   dependencies: CashPaymentDependencies,
 ) {
+  const paymentChannel = resolveCashPaymentChannel(input.paymentChannel);
   const fingerprint = buildCashPaymentFingerprint(input);
   const result = await dependencies.db.runTransaction(async (transaction) => {
     const idempotencyRef = dependencies.db
@@ -173,6 +176,7 @@ export async function registerCashPaymentRecord(
       tenantId: input.tenantId,
       chargeId: input.chargeId,
       method: "cash",
+      paymentChannel,
       concept: "rent",
       origin: "administrative",
       amountReported: input.amount,
@@ -254,6 +258,18 @@ export async function registerCashPaymentRecord(
     receiptId: String(receiptResult?.receiptId ?? `payment_${result.paymentId}`),
     receipt: receiptResult,
   };
+}
+
+// The internal method stays "cash" so coordination with transfer payments and
+// the finance sync keep working; the channel only decides what the receipt says.
+const CASH_PAYMENT_CHANNELS = ["cash", "transfer", "other"];
+
+function resolveCashPaymentChannel(value: unknown) {
+  const channel = String(value ?? "").trim() || "cash";
+  if (!CASH_PAYMENT_CHANNELS.includes(channel)) {
+    throw new HttpsError("invalid-argument", "El medio de pago no es válido.");
+  }
+  return channel;
 }
 
 function validateCashPaymentInput(input: Pick<RegisterCashPaymentInput, "tenantId" | "chargeId" | "amount" | "effectivePaidAt" | "idempotencyKey">) {

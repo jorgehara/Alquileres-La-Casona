@@ -133,7 +133,7 @@ test("the default payment date is the local day, not the UTC day", () => {
   }
 });
 
-async function submitCash(data) {
+async function submitCash(data, { channel, calls } = {}) {
   const messages = [];
   const field = (value) => ({ value, setAttribute() {}, removeAttribute() {}, reset() {} });
   const context = {
@@ -145,6 +145,7 @@ async function submitCash(data) {
       cashPaymentAmount: field("100"),
       cashPaymentDate: field("2026-12-08"),
       cashPaymentReason: field(""),
+      cashPaymentChannel: channel === undefined ? undefined : field(channel),
       cashPaymentForm: field(""),
       cashPaymentSubmitButton: field(""),
     },
@@ -154,7 +155,7 @@ async function submitCash(data) {
     formatCurrency: String,
     chargeMonthKey: (period) => period,
     todayLocalDate: () => "2026-12-14",
-    callWithClaimsRefreshRetry: async () => ({ data }),
+    callWithClaimsRefreshRetry: async (name, payload) => { calls?.push({ name, payload }); return { data }; },
     reloadScopedAdminOperation: async () => {},
     renderCashPaymentOptions: () => {},
     setMessage: (text, type) => messages.push({ text, type }),
@@ -182,6 +183,25 @@ test("a receipt that was generated but not emailed is reported as such", async (
 test("a complete cash payment reports success", async () => {
   const last = await submitCash({ receiptStatus: "generated" });
   assert.deepEqual(last, { text: "Pago en efectivo registrado y recibo generado correctamente.", type: "success" });
+});
+
+test("the cash form sends the chosen payment channel to the backend", async () => {
+  const calls = [];
+  await submitCash({ receiptStatus: "generated" }, { channel: "transfer", calls });
+  assert.equal(calls[0].name, "registerCashPayment");
+  assert.equal(calls[0].payload.paymentChannel, "transfer");
+});
+
+test("the cash form defaults the channel to cash when the field is missing", async () => {
+  const calls = [];
+  await submitCash({ receiptStatus: "generated" }, { calls });
+  assert.equal(calls[0].payload.paymentChannel, "cash");
+});
+
+test("the cash form markup offers cash, transfer and other", () => {
+  const body = extract("ensureCashPaymentSection");
+  assert.match(body, /id="cash-payment-channel"/);
+  for (const value of ["cash", "transfer", "other"]) assert.match(body, new RegExp(`<option value="${value}"`));
 });
 
 function receiptErrors(sendEmail, tenantEmail) {

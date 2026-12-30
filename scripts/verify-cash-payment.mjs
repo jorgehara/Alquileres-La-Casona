@@ -166,6 +166,35 @@ test("registers a full cash payment transactionally and generates a receipt", as
   assert.ok(fixtureData.calls.some(([kind]) => kind === "update"));
 });
 
+test("stores the chosen payment channel but keeps the cash method for coordination", async () => {
+  const fixtureData = fixture();
+  const fn = loadCore(fixtureData.dependencies);
+  await fn({ ...request, paymentChannel: "transfer" }, fixtureData.dependencies);
+  const payment = fixtureData.calls.find(([kind, path]) => kind === "create" && String(path).startsWith("payments/"))[2];
+  assert.equal(payment.method, "cash");
+  assert.equal(payment.paymentChannel, "transfer");
+});
+
+test("a missing payment channel defaults to cash", async () => {
+  const fixtureData = fixture();
+  const fn = loadCore(fixtureData.dependencies);
+  await fn(request, fixtureData.dependencies);
+  const payment = fixtureData.calls.find(([kind, path]) => kind === "create" && String(path).startsWith("payments/"))[2];
+  assert.equal(payment.paymentChannel, "cash");
+});
+
+test("an unknown payment channel is rejected and nothing is saved", async () => {
+  const fixtureData = fixture();
+  const fn = loadCore(fixtureData.dependencies);
+  await assert.rejects(fn({ ...request, paymentChannel: "bitcoin" }, fixtureData.dependencies), { code: "invalid-argument" });
+  assert.ok(!fixtureData.calls.some(([kind]) => kind === "create"));
+});
+
+test("receipts show the payment channel instead of the internal method", () => {
+  const receipts = read("functions/src/modules/receipts.ts");
+  assert.equal((receipts.match(/payment\.paymentChannel/g) ?? []).length, 2);
+});
+
 test("rejects an already paid charge", async () => {
   const fixtureData = fixture({ chargeStatus: "paid" });
   const fn = loadCore(fixtureData.dependencies);

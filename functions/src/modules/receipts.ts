@@ -377,7 +377,7 @@ export async function generateAndSendPaymentReceiptInternal(
     period,
     effectivePaidAt,
     paymentId,
-    paymentMethod: String(payment.method ?? ""),
+    paymentMethod: String(payment.paymentChannel || payment.method || ""),
     verificationCode,
     verificationUrl,
     contentHash,
@@ -405,7 +405,7 @@ export async function generateAndSendPaymentReceiptInternal(
     amount,
     currency,
     period,
-    paymentMethod: String(payment.method ?? ""),
+    paymentMethod: String(payment.paymentChannel || payment.method || ""),
     paymentStatus: normalizedPaymentStatus,
     effectivePaidAt,
     issuedAt,
@@ -1227,7 +1227,7 @@ function humanizePaymentMethod(method: string) {
     return "Efectivo";
   }
 
-  if (method === "otro") {
+  if (method === "otro" || method === "other") {
     return "Otro medio";
   }
 

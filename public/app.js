@@ -1998,6 +1998,14 @@ function ensureCashPaymentSection() {
           <input id="cash-payment-date" name="effectivePaidAt" type="date" required />
         </label>
         <label>
+          Medio de pago
+          <select id="cash-payment-channel" name="paymentChannel">
+            <option value="cash" selected>Efectivo</option>
+            <option value="transfer">Transferencia bancaria</option>
+            <option value="other">Otro medio</option>
+          </select>
+        </label>
+        <label>
           Motivo / referencia administrativa (opcional)
           <textarea id="cash-payment-reason" name="reason" rows="3" placeholder="Ej.: efectivo recibido en oficina"></textarea>
         </label>
@@ -2023,6 +2031,7 @@ function ensureCashPaymentSection() {
   elements.cashPaymentAmount = section.querySelector("#cash-payment-amount");
   elements.cashPaymentDate = section.querySelector("#cash-payment-date");
   elements.cashPaymentReason = section.querySelector("#cash-payment-reason");
+  elements.cashPaymentChannel = section.querySelector("#cash-payment-channel");
   elements.cashPaymentForm = section.querySelector("#cash-payment-form");
   elements.cashPaymentSubmitButton = section.querySelector(
     "#cash-payment-submit-button",
@@ -2156,6 +2165,7 @@ async function handleCashPaymentSubmit(event) {
   const amount = Number(elements.cashPaymentAmount?.value || 0);
   const effectivePaidAt = elements.cashPaymentDate?.value || "";
   const reason = String(elements.cashPaymentReason?.value || "").trim();
+  const paymentChannel = elements.cashPaymentChannel?.value || "cash";
   if (!tenantId || !chargeId || !amount || !effectivePaidAt) {
     setMessage("Completá inquilino, obligación, importe y fecha.", "error");
     return;
@@ -2176,6 +2186,7 @@ async function handleCashPaymentSubmit(event) {
       amount,
       effectivePaidAt,
       reason,
+      paymentChannel,
       idempotencyKey: `cash-${crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`}`,
     });
     await reloadScopedAdminOperation();
