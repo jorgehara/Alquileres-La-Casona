@@ -67,6 +67,7 @@ function setup({ pdfFails = false, tenantPropertyId = "property-1" } = {}) {
     }
   }
   const scopeChecks = [];
+  const rendered = [];
   const context = vm.createContext({
     db, storage, HttpsError, PDFDocument, createHash, randomBytes, Buffer, Promise, Number, String, Array, Date, Error, console,
     onCall: (fn) => fn,
@@ -74,10 +75,19 @@ function setup({ pdfFails = false, tenantPropertyId = "property-1" } = {}) {
     assertOwnerScopeAccess: async (_request, propertyId) => { scopeChecks.push(propertyId); },
     resolveOwnerForProperty: async () => ({ id: "enzo", fullName: "Enzo Locador", dni: "44086381", transferBlock: "block_1" }),
     nowIso: () => "2026-12-11T20:00:00.000Z",
+    renderSecurityDepositReceipt: async (input) => {
+      if (pdfFails) throw new Error("pdf failure");
+      rendered.push(input);
+      return {
+        pdf: Buffer.from("%PDF"),
+        verificationCode: "LC-TEST0001",
+        verificationUrl: "https://app.example.test/verificar-comprobante.html?code=LC-TEST0001",
+      };
+    },
   });
   const registerSecurityDeposit = vm.runInContext(`${compiled}\nregisterSecurityDeposit`, context);
   const request = (data) => ({ data, auth: { uid: "admin-1", token: { email: "admin@example.test" } } });
-  return { store, saved, scopeChecks, run: (data) => registerSecurityDeposit(request(data)) };
+  return { store, saved, scopeChecks, rendered, run: (data) => registerSecurityDeposit(request(data)) };
 }
 
 const base = {
@@ -119,6 +129,23 @@ test("the receipt carries owner and tenant data and the fields the security rule
   assert.equal(receipt.transferBlock, "block_1");
   assert.equal(receipt.amount, 400000);
   assert.equal(receipt.effectivePaidAt, "2026-12-05");
+});
+
+test("the deposit receipt is verifiable like a rent receipt: designed PDF, QR and code", async () => {
+  const { store, rendered, run } = setup();
+  await run(base);
+  assert.equal(rendered.length, 1, "the designed receipt renderer must be used");
+  assert.equal(rendered[0].receiptNumber.startsWith("DG-20261211-"), true);
+  assert.equal(rendered[0].owner.fullName, "Enzo Locador");
+  assert.equal(rendered[0].tenant.fullName, "Ana Prueba");
+  assert.equal(rendered[0].tenant.dni, "30111222");
+  assert.equal(rendered[0].apartmentLabel, "Departamento 1");
+  assert.equal(rendered[0].amount, 400000);
+  assert.equal(rendered[0].effectivePaidAt, "2026-12-05");
+  assert.equal(rendered[0].paymentMethod, "efectivo");
+  const receipt = [...store.entries()].find(([k]) => k.startsWith("rentReceipts/securityDeposit_"))[1];
+  assert.equal(receipt.verificationCode, "LC-TEST0001");
+  assert.match(receipt.verificationUrl, /verificar-comprobante\.html\?code=LC-TEST0001$/);
 });
 
 test("replaying the same key and data does not create a second deposit", async () => {

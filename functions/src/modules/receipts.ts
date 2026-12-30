@@ -173,6 +173,7 @@ export const verifyPaymentReceipt = onRequest(async (request, response) => {
       amount: Number(receipt.amount ?? 0),
       currency: receipt.currency ?? "ARS",
       period: receipt.period ?? "",
+      receiptType: String((receipt as Record<string, unknown>).receiptType ?? "rent"),
       issuedAt: receipt.issuedAt ?? "",
       effectivePaidAt: receipt.effectivePaidAt ?? "",
       paymentId: receipt.paymentId ?? "",
@@ -533,6 +534,57 @@ async function reserveVerificationCode() {
   throw new HttpsError("internal", "No se pudo generar un codigo unico de verificacion.");
 }
 
+export async function renderSecurityDepositReceipt(input: {
+  receiptNumber: string;
+  issuedAt: string;
+  owner: OwnerProfile;
+  tenant: { fullName: string; dni: string };
+  tenantId: string;
+  propertyId: string;
+  apartmentLabel: string;
+  amount: number;
+  effectivePaidAt: string;
+  paymentMethod: string;
+  depositId: string;
+}) {
+  const verificationCode = await reserveVerificationCode();
+  const verificationUrl = `${webAppUrl.value()}/verificar-comprobante.html?code=${encodeURIComponent(verificationCode)}`;
+  const contentHash = createReceiptHash({
+    ownerId: input.owner.id,
+    tenantId: input.tenantId,
+    apartmentId: input.propertyId,
+    paymentId: input.depositId,
+    amount: input.amount,
+    period: "",
+    issuedAt: input.issuedAt
+  });
+  const qrBuffer = await QRCode.toBuffer(verificationUrl, {
+    errorCorrectionLevel: "M",
+    width: 220,
+    margin: 1
+  });
+  const pdf = await buildReceiptPdf({
+    kind: "security_deposit",
+    receiptNumber: input.receiptNumber,
+    issuedAt: input.issuedAt,
+    owner: input.owner,
+    tenant: input.tenant,
+    apartmentLabel: input.apartmentLabel,
+    amount: input.amount,
+    currency: "ARS",
+    period: "",
+    effectivePaidAt: input.effectivePaidAt,
+    paymentId: input.depositId,
+    paymentMethod: input.paymentMethod,
+    verificationCode,
+    verificationUrl,
+    contentHash,
+    qrBuffer
+  });
+
+  return { pdf, verificationCode, verificationUrl };
+}
+
 function createReceiptHash(input: {
   ownerId: string;
   tenantId: string;
@@ -656,6 +708,7 @@ function resolveEffectivePaidAt(payment: Record<string, unknown>) {
 }
 
 async function buildReceiptPdf(input: {
+  kind?: "rent" | "security_deposit";
   receiptNumber: string;
   issuedAt: string;
   owner: OwnerProfile;
@@ -672,13 +725,15 @@ async function buildReceiptPdf(input: {
   contentHash: string;
   qrBuffer: Buffer;
 }) {
+  const isDeposit = input.kind === "security_deposit";
   const doc = new PDFDocument({
     size: "A4",
-    margin: 56,
+    // Bottom margin kept small: the footer sits below the default text area and would open a second page.
+    margins: { top: 56, left: 56, right: 56, bottom: 24 },
     info: {
       Title: input.receiptNumber,
       Author: "La Casona Alquileres",
-      Subject: "Comprobante de pago de alquiler"
+      Subject: isDeposit ? "Recibo de depósito de garantía" : "Comprobante de pago de alquiler"
     }
   });
 
@@ -725,7 +780,7 @@ async function buildReceiptPdf(input: {
     .fillColor(green)
     .font("Helvetica-Bold")
     .fontSize(22)
-    .text("Comprobante de pago", right - 240, 62, {
+    .text(isDeposit ? "Depósito de garantía" : "Comprobante de pago", right - 240, 62, {
       width: 240,
       align: "right"
     });
@@ -770,8 +825,8 @@ async function buildReceiptPdf(input: {
     x: summaryX + summaryColumnWidth,
     y: summaryY,
     width: summaryColumnWidth,
-    label: "Período",
-    value: formatPeriod(input.period)
+    label: isDeposit ? "Fecha efectiva" : "Período",
+    value: isDeposit ? formatDateOnly(input.effectivePaidAt) : formatPeriod(input.period)
   });
   drawSummaryMetric(doc, {
     x: summaryX + summaryColumnWidth * 2,
@@ -810,7 +865,9 @@ async function buildReceiptPdf(input: {
     "en calidad de locador, dejo constancia de haber recibido de",
     `${input.tenant.fullName}, DNI ${formatDni(input.tenant.dni)},`,
     `la suma de ${formatCurrency(input.amount)},`,
-    `en concepto de pago de alquiler correspondiente al período ${formatPeriod(input.period)},`,
+    isDeposit
+      ? "en concepto de depósito de garantía,"
+      : `en concepto de pago de alquiler correspondiente al período ${formatPeriod(input.period)},`,
     `respecto de la unidad ${input.apartmentLabel}.`
   ].join(" ");
 
@@ -892,7 +949,7 @@ async function buildReceiptPdf(input: {
     .fillColor("#8a94a6")
     .font("Helvetica")
     .fontSize(8.4)
-    .text(`ID interno del pago: ${input.paymentId}`, left, 758, {
+    .text(`${isDeposit ? "ID interno del depósito" : "ID interno del pago"}: ${input.paymentId}`, left, 758, {
       width: contentWidth
     })
     .text(`Hash de contenido: ${input.contentHash}`, left, 772, {
@@ -904,7 +961,9 @@ async function buildReceiptPdf(input: {
     .font("Helvetica")
     .fontSize(10)
     .text(
-      "La Casona Alquileres emite este comprobante como constancia digital verificable de pago.",
+      isDeposit
+        ? "La Casona Alquileres emite este recibo como constancia digital verificable del depósito de garantía."
+        : "La Casona Alquileres emite este comprobante como constancia digital verificable de pago.",
       left,
       805,
       { width: contentWidth, align: "center" }
@@ -1160,8 +1219,16 @@ function humanizePaymentMethod(method: string) {
     return "Tarjeta / Mercado Pago";
   }
 
-  if (method === "transfer") {
+  if (method === "transfer" || method === "transferencia") {
     return "Transferencia bancaria";
+  }
+
+  if (method === "cash" || method === "efectivo") {
+    return "Efectivo";
+  }
+
+  if (method === "otro") {
+    return "Otro medio";
   }
 
   return "Medio no informado";
@@ -1173,6 +1240,11 @@ function formatCurrency(value: number) {
     currency: "ARS",
     maximumFractionDigits: 2
   }).format(value);
+}
+
+function formatDateOnly(value: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value ?? ""));
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : String(value ?? "");
 }
 
 function formatDate(value: string) {

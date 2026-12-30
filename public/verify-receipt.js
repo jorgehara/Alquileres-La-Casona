@@ -54,7 +54,7 @@ async function verifyReceipt(rawCode) {
         <p><strong>Inquilino:</strong> ${receipt.tenantName || "No informado"}</p>
         <p><strong>Unidad:</strong> ${receipt.apartmentLabel || "No informada"}</p>
         <p><strong>Monto:</strong> ${formatCurrency(receipt.amount || 0)}</p>
-        <p><strong>Período:</strong> ${receipt.period ? collectionMonthKey(receipt.period) : "No informado"}</p>
+        <p><strong>Concepto:</strong> ${receipt.receiptType === "security_deposit" ? "Depósito de garantía" : `Alquiler ${receipt.period ? collectionMonthKey(receipt.period) : "(período no informado)"}`}</p>
         <p><strong>Fecha de emisión:</strong> ${formatDateTime(receipt.issuedAt)}</p>
         <p><strong>Fecha de pago:</strong> ${formatDateTime(receipt.effectivePaidAt)}</p>
         <p><strong>Payment ID:</strong> ${receipt.paymentId || "No informado"}</p>

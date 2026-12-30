@@ -1,10 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
-import PDFDocument from "pdfkit";
 import { onCall, HttpsError } from "firebase-functions/https";
 import { db, storage } from "../firebase.js";
 import { assertOwnerScopeAccess, requireRole } from "../lib/auth.js";
 import { nowIso } from "../lib/utils.js";
-import { resolveOwnerForProperty } from "./receipts.js";
+import { renderSecurityDepositReceipt, resolveOwnerForProperty } from "./receipts.js";
 
 type DepositInput = {
   tenantId?: string;
@@ -157,8 +156,19 @@ export async function generateSecurityDepositReceipt(depositId: string) {
   const apartmentLabel = String(property.name ?? deposit.propertyId);
   const issuedAt = nowIso();
   const receiptNumber = `DG-${issuedAt.slice(0, 10).replace(/-/g, "")}-${depositId.slice(0, 6).toUpperCase()}`;
-  const text = `RECIBO DE DEPÓSITO DE GARANTÍA\n\nLocador: ${owner.fullName} (DNI ${owner.dni})\nInquilino: ${tenantName}${tenantDni ? ` (DNI ${tenantDni})` : ""}\nUnidad: ${apartmentLabel}\nMonto: ARS ${Number(deposit.amount).toFixed(2)}\nMedio de pago: ${deposit.paymentMethod}\nFecha efectiva: ${deposit.effectiveDate}\nNota: ${deposit.note ?? ""}\nN.º ${receiptNumber}`;
-  const pdf = await makePdf(text);
+  const { pdf, verificationCode, verificationUrl } = await renderSecurityDepositReceipt({
+    receiptNumber,
+    issuedAt,
+    owner,
+    tenant: { fullName: tenantName, dni: tenantDni },
+    tenantId: String(deposit.tenantId),
+    propertyId: String(deposit.propertyId),
+    apartmentLabel,
+    amount: Number(deposit.amount),
+    effectivePaidAt: String(deposit.effectiveDate),
+    paymentMethod: String(deposit.paymentMethod ?? ""),
+    depositId,
+  });
   const path = `security-deposit-receipts/${deposit.tenantId}/${receiptRef.id}.pdf`;
   const token = randomBytes(24).toString("hex");
   const file = storage.bucket().file(path);
@@ -170,6 +180,8 @@ export async function generateSecurityDepositReceipt(depositId: string) {
   const pdfUrl = `https://firebasestorage.googleapis.com/v0/b/${storage.bucket().name}/o/${encodeURIComponent(path)}?alt=media&token=${token}`;
   await receiptRef.create({
     receiptNumber,
+    verificationCode,
+    verificationUrl,
     receiptType: "security_deposit",
     title: "RECIBO DE DEPÓSITO DE GARANTÍA",
     depositId,
@@ -194,21 +206,4 @@ export async function generateSecurityDepositReceipt(depositId: string) {
     status: "generated",
   });
   return { receiptId: receiptRef.id, pdfUrl };
-}
-
-function makePdf(text: string): Promise<Buffer> {
-  const doc = new PDFDocument({ size: "A4", margin: 56 });
-  const chunks: Buffer[] = [];
-  return new Promise((resolve, reject) => {
-    doc.on("data", (c) => chunks.push(Buffer.from(c)));
-    doc.on("end", () => resolve(Buffer.concat(chunks)));
-    doc.on("error", reject);
-    doc
-      .fontSize(22)
-      .text("La Casona Alquileres")
-      .moveDown(2)
-      .fontSize(16)
-      .text(text, { lineGap: 8 });
-    doc.end();
-  });
 }
