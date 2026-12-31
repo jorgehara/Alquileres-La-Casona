@@ -11,6 +11,7 @@ import {
 import { DEPARTMENT_COMMON_EXPENSES } from "../lib/constants.js";
 import {
   canGenerateChargeForPeriod,
+  resolveContractStartPeriod,
   resolvePersistedOpenChargeStatus,
 } from "../lib/chargeState.js";
 import { ChargeItem, ChargeRecord } from "../types.js";
@@ -235,7 +236,7 @@ export async function ensureCurrentChargeForTenant(
     .where("tenantId", "==", tenantId)
     .where("period", "==", billedPeriod)
     .get();
-  const period = resolveEnsureChargePeriod(
+  let period = resolveEnsureChargePeriod(
     billedPeriod,
     latestAvailablePeriod,
     billedPeriodCharges.docs.map((doc) => String(doc.get("status") ?? "")),
@@ -267,8 +268,6 @@ export async function ensureCurrentChargeForTenant(
     }
   }
 
-  const duePeriod = addMonthsToPeriod(period, 1);
-
   const settings = await getGeneralSettings();
   const tenantDoc = await db.collection("tenants").doc(tenantId).get();
   if (!tenantDoc.exists) {
@@ -281,12 +280,32 @@ export async function ensureCurrentChargeForTenant(
   }
 
   if (!canGenerateChargeForPeriod(data.contractStartDate, period)) {
-    return {
-      ok: true,
-      created: false,
-      period,
-      skippedReason: "pre_contract_period",
-    };
+    // A contract that already started has no previous month to bill: its first
+    // charge is the start month, so there is something to pay from day one.
+    const startPeriod = resolveContractStartPeriod(data.contractStartDate);
+    if (!startPeriod || startPeriod > latestAvailablePeriod) {
+      return {
+        ok: true,
+        created: false,
+        period,
+        skippedReason: "pre_contract_period",
+      };
+    }
+    const startPeriodCharge = await db
+      .collection("charges")
+      .where("tenantId", "==", tenantId)
+      .where("period", "==", startPeriod)
+      .limit(1)
+      .get();
+    if (!startPeriodCharge.empty) {
+      return {
+        ok: true,
+        created: false,
+        period: startPeriod,
+        skippedReason: "period_already_exists",
+      };
+    }
+    period = startPeriod;
   }
 
   const propertyId = String(data.propertyId ?? "");
@@ -329,6 +348,7 @@ export async function ensureCurrentChargeForTenant(
   ).concat(serviceItems);
   const subtotal = sumAmounts(items.map((item) => item.amount));
   const dueDayOfMonth = resolveTenantDueDayOfMonth(data, settings);
+  const duePeriod = addMonthsToPeriod(period, 1);
   const nominalDueDate = `${duePeriod}-${String(dueDayOfMonth).padStart(2, "0")}`;
   const dueDate = resolveInitialDueDate(nominalDueDate, generationDate);
   const initialState = buildInitialChargeState(dueDate, subtotal, settings);
