@@ -198,6 +198,7 @@ document.body.classList.add("session-pending");
 const elements = {
   cashPaymentTenantSelect: null,
   cashPaymentChargeSelect: null,
+  cashPaymentBlocker: null,
   cashPaymentAmount: null,
   cashPaymentDate: null,
   cashPaymentReason: null,
@@ -1989,6 +1990,7 @@ function ensureCashPaymentSection() {
           Obligación pendiente
           <select id="cash-payment-charge-select" name="chargeId" required></select>
         </label>
+        <div id="cash-payment-blocker" class="cash-payment-blocker"></div>
         <label>
           Importe recibido
           <input id="cash-payment-amount" name="amount" type="number" min="0" step="0.01" required />
@@ -2032,6 +2034,8 @@ function ensureCashPaymentSection() {
   elements.cashPaymentDate = section.querySelector("#cash-payment-date");
   elements.cashPaymentReason = section.querySelector("#cash-payment-reason");
   elements.cashPaymentChannel = section.querySelector("#cash-payment-channel");
+  elements.cashPaymentBlocker = section.querySelector("#cash-payment-blocker");
+  elements.cashPaymentBlocker?.addEventListener("click", handleCashBlockerClick);
   elements.cashPaymentForm = section.querySelector("#cash-payment-form");
   elements.cashPaymentSubmitButton = section.querySelector(
     "#cash-payment-submit-button",
@@ -2060,6 +2064,111 @@ function getOpenCashPaymentCharges(tenantId) {
         ["pending", "overdue"].includes(String(charge.status || "")),
     )
     .sort((left, right) => String(left.period || "").localeCompare(String(right.period || "")));
+}
+
+// Shared by Comprobantes and the cash form's guided unblock button.
+async function confirmAndDeletePayment(paymentId, button) {
+  const payment = state.payments.find((item) => item.id === paymentId);
+  const charge = state.charges.find((item) => item.id === payment?.chargeId);
+  const tenant = state.tenants.find((item) => item.id === payment?.tenantId);
+  const property = state.properties.find(
+    (item) => item.id === charge?.propertyId,
+  );
+  const attachedReceipts = state.receipts.filter(
+    (receipt) => receipt.paymentId === paymentId,
+  );
+  if (!paymentId || !payment) {
+    setMessage("No se pudo identificar el pago a eliminar.", "error");
+    return;
+  }
+
+  const confirmed = window.confirm(
+    [
+      "Vas a eliminar este pago duplicado o erróneo de forma permanente.",
+      "",
+      `Inquilino: ${tenant?.fullName || "Sin nombre"}`,
+      `Unidad: ${property?.name || "Sin unidad"}`,
+      `Período: ${chargeMonthKey(charge?.period) || "Sin período"}`,
+      `Monto: ${formatCurrency(payment.amountReported ?? payment.amountConfirmed ?? 0)}`,
+      `Comprobantes adjuntos: ${attachedReceipts.length}`,
+      "",
+      "También se eliminarán sus archivos y el recibo oficial asociado.",
+      "El cobro mensual se conservará y recalculará según los otros pagos.",
+      payment.financialSyncStatus === "synced"
+        ? "ATENCIÓN: la operación ya sincronizada con Finanzas debe revertirse allí por separado."
+        : "",
+      "",
+      "¿Confirmás la eliminación completa?",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+  );
+  if (!confirmed) {
+    setMessage("Eliminación cancelada.");
+    return;
+  }
+
+  try {
+    button.disabled = true;
+    setMessage("Eliminando pago duplicado...");
+    const deletePayment = httpsCallable(functions, "deletePaymentSubmission");
+    const result = await deletePayment({ paymentId });
+    await reloadScopedAdminOperation();
+    setMessage(
+      result.data?.financeReversalRequired
+        ? "Pago eliminado del sistema. Falta revertir la operación sincronizada en Finanzas."
+        : "Pago duplicado eliminado correctamente.",
+      result.data?.financeReversalRequired ? "warning" : "success",
+    );
+  } catch (error) {
+    console.error(error);
+    setMessage(humanizeFunctionError(error), "error");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function buildCashBlockerNotice(tenantId) {
+  if (!tenantId) {
+    return "";
+  }
+  const labelOf = (method) =>
+    method === "mercado_pago"
+      ? "Mercado Pago"
+      : method === "transfer"
+        ? "transferencia"
+        : "pago";
+  return (state.charges || [])
+    .filter(
+      (charge) =>
+        charge.tenantId === tenantId && String(charge.status || "") === "in_review",
+    )
+    .map((charge) => {
+      const waiting = (state.payments || []).filter(
+        (payment) =>
+          payment.chargeId === charge.id &&
+          ["reported", "in_review"].includes(String(payment.status || "")),
+      );
+      return waiting
+        .map((payment) => {
+          const label = labelOf(payment.method);
+          return `<div class="cash-payment-blocker-item">
+            <p><strong>El cargo de ${chargeMonthKey(charge.period) || "Sin período"} (${formatCurrency(charge.total || 0)}) está trabado.</strong> Tiene un pago de ${label} del ${formatDateTime(payment.createdAt)} esperando aprobación, y mientras siga ahí no se puede cargar el pago a mano.</p>
+            <p>Si ya lo cobraste por otro lado o es un duplicado, descargá el comprobante desde Comprobantes (se borra junto con el pago) y borrá el pago para seguir.</p>
+            <button class="ghost-action danger-action small-button" type="button" data-cash-blocker-delete="${payment.id}">Borrar pago de ${label} y cargar a mano</button>
+          </div>`;
+        })
+        .join("");
+    })
+    .join("");
+}
+
+async function handleCashBlockerClick(event) {
+  const button = event.target.closest("[data-cash-blocker-delete]");
+  if (!button) {
+    return;
+  }
+  await confirmAndDeletePayment(button.dataset.cashBlockerDelete, button);
 }
 
 function renderCashPaymentOptions() {
@@ -2093,10 +2202,13 @@ function renderCashPaymentCharges() {
     )
     .map(
       (charge) =>
-        `<option value="${charge.id}" disabled>${chargeMonthKey(charge.period) || "Sin período"} - ${formatCurrency(charge.total || 0)} (en revisión: aprobalo en Comprobantes)</option>`,
+        `<option value="${charge.id}" disabled>${chargeMonthKey(charge.period) || "Sin período"} - ${formatCurrency(charge.total || 0)} (en revisión: borrá el pago trabado con el botón de abajo)</option>`,
     )
     .join("");
   fillSelectKeepingValue(elements.cashPaymentChargeSelect, options + underReview);
+  if (elements.cashPaymentBlocker) {
+    elements.cashPaymentBlocker.innerHTML = buildCashBlockerNotice(tenantId);
+  }
   syncCashPaymentAmount();
 }
 
@@ -6360,65 +6472,10 @@ async function handlePaymentReviewAction(event) {
   const sendReceiptButton = event.target.closest("[data-send-rent-receipt]");
 
   if (deletePaymentButton) {
-    const paymentId = deletePaymentButton.dataset.deletePaymentSubmission;
-    const payment = state.payments.find((item) => item.id === paymentId);
-    const charge = state.charges.find((item) => item.id === payment?.chargeId);
-    const tenant = state.tenants.find((item) => item.id === payment?.tenantId);
-    const property = state.properties.find(
-      (item) => item.id === charge?.propertyId,
+    await confirmAndDeletePayment(
+      deletePaymentButton.dataset.deletePaymentSubmission,
+      deletePaymentButton,
     );
-    const attachedReceipts = state.receipts.filter(
-      (receipt) => receipt.paymentId === paymentId,
-    );
-    if (!paymentId || !payment) {
-      setMessage("No se pudo identificar el pago a eliminar.", "error");
-      return;
-    }
-
-    const confirmed = window.confirm(
-      [
-        "Vas a eliminar este pago duplicado o erróneo de forma permanente.",
-        "",
-        `Inquilino: ${tenant?.fullName || "Sin nombre"}`,
-        `Unidad: ${property?.name || "Sin unidad"}`,
-        `Período: ${chargeMonthKey(charge?.period) || "Sin período"}`,
-        `Monto: ${formatCurrency(payment.amountReported ?? payment.amountConfirmed ?? 0)}`,
-        `Comprobantes adjuntos: ${attachedReceipts.length}`,
-        "",
-        "También se eliminarán sus archivos y el recibo oficial asociado.",
-        "El cobro mensual se conservará y recalculará según los otros pagos.",
-        payment.financialSyncStatus === "synced"
-          ? "ATENCIÓN: la operación ya sincronizada con Finanzas debe revertirse allí por separado."
-          : "",
-        "",
-        "¿Confirmás la eliminación completa?",
-      ]
-        .filter(Boolean)
-        .join("\n"),
-    );
-    if (!confirmed) {
-      setMessage("Eliminación cancelada.");
-      return;
-    }
-
-    try {
-      deletePaymentButton.disabled = true;
-      setMessage("Eliminando pago duplicado...");
-      const deletePayment = httpsCallable(functions, "deletePaymentSubmission");
-      const result = await deletePayment({ paymentId });
-      await reloadScopedAdminOperation();
-      setMessage(
-        result.data?.financeReversalRequired
-          ? "Pago eliminado del sistema. Falta revertir la operación sincronizada en Finanzas."
-          : "Pago duplicado eliminado correctamente.",
-        result.data?.financeReversalRequired ? "warning" : "success",
-      );
-    } catch (error) {
-      console.error(error);
-      setMessage(humanizeFunctionError(error), "error");
-    } finally {
-      deletePaymentButton.disabled = false;
-    }
     return;
   }
 

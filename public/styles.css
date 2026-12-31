@@ -4244,3 +4244,22 @@ button {
 .receipt-verify-result-card h3 {
   margin-bottom: 0.8rem;
 }
+
+.cash-payment-blocker:empty {
+  display: none;
+}
+
+.cash-payment-blocker-item {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+  padding: 0.85rem 1rem;
+  border: 1px solid #d9a441;
+  border-radius: 10px;
+  background: #fff8e6;
+}
+
+.cash-payment-blocker-item p {
+  margin: 0;
+}
+

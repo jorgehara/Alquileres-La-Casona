@@ -361,12 +361,16 @@ test("admin payment cards delete the payment submission and then refresh", () =>
     app.indexOf("async function handleRentReceiptSend", handlerStart),
   );
 
+  const flowStart = app.indexOf("async function confirmAndDeletePayment");
+  const flow = app.slice(flowStart, app.indexOf("\n}\n", flowStart) + 3);
+
   assert.doesNotMatch(card, /data-delete-payment-receipt/);
   assert.match(handler, /data-delete-payment-submission/);
-  assert.match(handler, /window\.confirm/);
+  assert.match(handler, /confirmAndDeletePayment\(/);
+  assert.match(flow, /window\.confirm/);
   assert.match(
-    handler,
+    flow,
     /httpsCallable\(\s*functions,\s*"deletePaymentSubmission",?\s*\)/,
   );
-  assert.match(handler, /reloadScopedAdminOperation\(\)/);
+  assert.match(flow, /reloadScopedAdminOperation\(\)/);
 });

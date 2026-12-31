@@ -510,14 +510,14 @@ test("a rejected past due date shows the server explanation", async () => {
   assert.match(messages.at(-1).text, /ya pasó/);
 });
 
-test("cash payment lists charges under review as disabled entries that point to Comprobantes", async () => {
+test("cash payment lists charges under review as disabled entries that point to the unblock button", async () => {
   const review = { id: "c9", tenantId: "t2", period: "2026-10", status: "in_review", total: 50, dueDate: "2026-11-10" };
   const { load, selects } = loadAdmin([review]);
   await load("enzo");
   selects.cashTenant.value = "t2";
   await load("enzo");
   const html = selects.cashCharge.innerHTML;
-  assert.match(html, /<option value="c9"[^>]*disabled[^>]*>[^<]*en revisión[^<]*Comprobantes/);
+  assert.match(html, /<option value="c9"[^>]*disabled[^>]*>[^<]*en revisión[^<]*borrá el pago/);
   assert.equal(selects.cashCharge.value, "c2", "the open charge stays the default choice");
 });
 
@@ -528,4 +528,109 @@ test("a tenant whose only charge is under review has nothing selectable for cash
   assert.match(selects.cashCharge.innerHTML, /No hay obligaciones pendientes/);
   assert.match(selects.cashCharge.innerHTML, /en revisión/);
   assert.equal(selects.cashCharge.value, "");
+});
+
+// ---- guided unblock when a charge is stuck "in review" (cash form)
+const stuckState = {
+  tenants: [],
+  properties: [],
+  receipts: [],
+  charges: [
+    { id: "c-stuck", tenantId: "t1", period: "2026-11", total: 390000, status: "in_review" },
+    { id: "c-ok", tenantId: "t1", period: "2026-12", total: 390000, status: "pending" },
+    { id: "c-other", tenantId: "t2", period: "2026-11", total: 100, status: "in_review" },
+  ],
+  payments: [
+    { id: "p-mp", chargeId: "c-stuck", tenantId: "t1", method: "mercado_pago", status: "reported", createdAt: "2026-12-29T20:24:15.612Z" },
+    { id: "p-tr", chargeId: "c-stuck", tenantId: "t1", method: "transfer", status: "in_review", createdAt: "2026-12-29T21:00:00.000Z" },
+    { id: "p-rej", chargeId: "c-stuck", tenantId: "t1", method: "transfer", status: "rejected", createdAt: "2026-12-01T00:00:00.000Z" },
+  ],
+};
+
+function loadBlocker(extra = {}) {
+  const calls = [];
+  const messages = [];
+  const context = {
+    console,
+    state: stuckState,
+    elements: {},
+    formatCurrency: (n) => `$${n}`,
+    formatDateTime: (v) => String(v).slice(0, 10),
+    chargeMonthKey: (p) => p,
+    window: { confirm: () => true },
+    functions: {},
+    httpsCallable: (_f, name) => async (payload) => { calls.push({ name, payload }); return { data: {} }; },
+    reloadScopedAdminOperation: async () => { calls.push({ name: "reload" }); },
+    humanizeFunctionError: (e) => String(e),
+    setMessage: (text, type) => messages.push({ text, type }),
+    ...extra,
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    ["buildCashBlockerNotice", "handleCashBlockerClick", "confirmAndDeletePayment"].map(extract).join("\n") +
+      "\nthis.api = { buildCashBlockerNotice, handleCashBlockerClick, confirmAndDeletePayment };",
+    context,
+  );
+  return { api: context.api, calls, messages, context };
+}
+
+test("a stuck charge explains itself and offers a button to delete the Mercado Pago payment", () => {
+  const { api } = loadBlocker();
+  const html = api.buildCashBlockerNotice("t1");
+  assert.match(html, /2026-11/);
+  assert.match(html, /\$390000/);
+  assert.match(html, /data-cash-blocker-delete="p-mp"/);
+  assert.match(html, />Borrar pago de Mercado Pago y cargar a mano</);
+  assert.match(html, /descargá el comprobante/i);
+});
+
+test("a stuck transfer gets its own button and rejected payments are ignored", () => {
+  const { api } = loadBlocker();
+  const html = api.buildCashBlockerNotice("t1");
+  assert.match(html, /data-cash-blocker-delete="p-tr"/);
+  assert.match(html, />Borrar pago de transferencia y cargar a mano</);
+  assert.doesNotMatch(html, /p-rej/);
+});
+
+test("no notice when the tenant has nothing stuck", () => {
+  const { api } = loadBlocker();
+  assert.equal(api.buildCashBlockerNotice("t3"), "");
+  assert.equal(api.buildCashBlockerNotice(""), "");
+});
+
+test("the notice only lists the chosen tenant's charges", () => {
+  const { api } = loadBlocker();
+  assert.doesNotMatch(api.buildCashBlockerNotice("t1"), /c-other/);
+});
+
+test("clicking the guided button asks for confirmation and deletes only that payment", async () => {
+  const { api, calls, messages } = loadBlocker();
+  const button = { dataset: { cashBlockerDelete: "p-mp" }, disabled: false };
+  await api.handleCashBlockerClick({ target: { closest: (sel) => (sel.includes("data-cash-blocker-delete") ? button : null) } });
+  assert.deepEqual(calls.map((c) => c.name), ["deletePaymentSubmission", "reload"]);
+  assert.equal(calls[0].payload.paymentId, "p-mp");
+  assert.equal(messages.at(-1).type, "success");
+});
+
+test("cancelling the confirmation deletes nothing", async () => {
+  const { api, calls } = loadBlocker({ window: { confirm: () => false } });
+  await api.confirmAndDeletePayment("p-mp", { disabled: false });
+  assert.equal(calls.length, 0);
+});
+
+test("a click outside the guided button does nothing", async () => {
+  const { api, calls } = loadBlocker();
+  await api.handleCashBlockerClick({ target: { closest: () => null } });
+  assert.equal(calls.length, 0);
+});
+
+test("the cash form has a place for the notice and the disabled option points to it", () => {
+  assert.match(extract("ensureCashPaymentSection"), /id="cash-payment-blocker"/);
+  assert.match(extract("renderCashPaymentCharges"), /en revisión: borrá el pago/);
+  assert.match(extract("renderCashPaymentCharges"), /cashPaymentBlocker/);
+});
+
+test("the Comprobantes delete button uses the same confirm-and-delete flow", () => {
+  const handler = app.slice(app.indexOf("const deletePaymentButton = event.target.closest("));
+  assert.match(handler.slice(0, 1200), /confirmAndDeletePayment\(/);
 });
