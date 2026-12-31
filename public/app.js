@@ -2284,7 +2284,11 @@ async function handleCashPaymentSubmit(event) {
   }
 
   const selectedCharge = state.charges.find((charge) => charge.id === chargeId);
-  const confirmationMessage = `¿Confirmás registrar ${formatCurrency(amount)} en efectivo para ${chargeMonthKey(selectedCharge?.period) || "la obligación seleccionada"}?`;
+  const channelWording =
+    { transfer: "por transferencia bancaria", other: "por otro medio" }[
+      paymentChannel
+    ] || "en efectivo";
+  const confirmationMessage = `¿Confirmás registrar ${formatCurrency(amount)} ${channelWording} para ${chargeMonthKey(selectedCharge?.period) || "la obligación seleccionada"}?`;
   if (!window.confirm(confirmationMessage)) {
     return;
   }

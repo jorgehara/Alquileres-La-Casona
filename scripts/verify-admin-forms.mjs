@@ -133,7 +133,7 @@ test("the default payment date is the local day, not the UTC day", () => {
   }
 });
 
-async function submitCash(data, { channel, calls } = {}) {
+async function submitCash(data, { channel, calls, confirms } = {}) {
   const messages = [];
   const field = (value) => ({ value, setAttribute() {}, removeAttribute() {}, reset() {} });
   const context = {
@@ -149,7 +149,7 @@ async function submitCash(data, { channel, calls } = {}) {
       cashPaymentForm: field(""),
       cashPaymentSubmitButton: field(""),
     },
-    window: { confirm: () => true },
+    window: { confirm: (m) => { confirms?.push(m); return true; } },
     crypto: { randomUUID: () => "id" },
     isAdminRole: () => true,
     formatCurrency: String,
@@ -633,4 +633,12 @@ test("the cash form has a place for the notice and the disabled option points to
 test("the Comprobantes delete button uses the same confirm-and-delete flow", () => {
   const handler = app.slice(app.indexOf("const deletePaymentButton = event.target.closest("));
   assert.match(handler.slice(0, 1200), /confirmAndDeletePayment\(/);
+});
+
+test("the cash confirmation names the chosen payment channel", async () => {
+  for (const [channel, wording] of [["cash", /en efectivo/], ["transfer", /por transferencia bancaria/], ["other", /por otro medio/]]) {
+    const confirms = [];
+    await submitCash({ receiptStatus: "generated" }, { channel, confirms });
+    assert.match(confirms[0], wording, channel);
+  }
 });
