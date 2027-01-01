@@ -642,3 +642,60 @@ test("the cash confirmation names the chosen payment channel", async () => {
     assert.match(confirms[0], wording, channel);
   }
 });
+
+// ---- test receipt email (SMTP check)
+async function submitTestReceipt({ email = "jorge@example.com", admin = true, result = { ok: true, message: "Recibo de prueba enviado a jorge@example.com." }, fail = false } = {}) {
+  const calls = [];
+  const messages = [];
+  const button = { disabled: false, setAttribute() {}, removeAttribute() {} };
+  const context = {
+    console,
+    elements: { testReceiptEmailInput: { value: email }, testReceiptEmailButton: button },
+    isAdminRole: () => admin,
+    callWithClaimsRefreshRetry: async (name, payload) => {
+      calls.push({ name, payload });
+      if (fail) throw new Error("boom");
+      return { data: result };
+    },
+    humanizeFunctionError: () => "No se pudo enviar.",
+    setMessage: (text, type) => messages.push({ text, type }),
+  };
+  const submit = vm.runInNewContext(`${extract("handleTestReceiptEmailSubmit")}\nhandleTestReceiptEmailSubmit`, context);
+  await submit({ preventDefault() {} });
+  return { calls, messages, button };
+}
+
+test("the test receipt form sends the typed address to the backend and reports success", async () => {
+  const { calls, messages } = await submitTestReceipt();
+  assert.equal(calls[0].name, "sendTestReceiptEmail");
+  assert.equal(calls[0].payload.email, "jorge@example.com");
+  assert.equal(messages.at(-1).type, "success");
+  assert.match(messages.at(-1).text, /jorge@example\.com/);
+});
+
+test("a failed test receipt shows the reason as a warning", async () => {
+  const { messages } = await submitTestReceipt({ result: { ok: false, message: "Falta configurar SMTP para el envio de comprobantes." } });
+  assert.equal(messages.at(-1).type, "warning");
+  assert.match(messages.at(-1).text, /Falta configurar SMTP/);
+});
+
+test("the test receipt form needs an address and an administrator", async () => {
+  const empty = await submitTestReceipt({ email: "  " });
+  assert.equal(empty.calls.length, 0);
+  assert.equal(empty.messages.at(-1).type, "error");
+  const notAdmin = await submitTestReceipt({ admin: false });
+  assert.equal(notAdmin.calls.length, 0);
+});
+
+test("a backend error re-enables the button and shows an error", async () => {
+  const { messages, button } = await submitTestReceipt({ fail: true });
+  assert.equal(messages.at(-1).type, "error");
+  assert.equal(button.disabled, false);
+});
+
+test("the cash section offers the test receipt form", () => {
+  const body = extract("ensureCashPaymentSection");
+  assert.match(body, /id="test-receipt-email-form"/);
+  assert.match(body, /id="test-receipt-email"/);
+  assert.match(body, /Enviar recibo de prueba/);
+});

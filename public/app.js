@@ -199,6 +199,8 @@ const elements = {
   cashPaymentTenantSelect: null,
   cashPaymentChargeSelect: null,
   cashPaymentBlocker: null,
+  testReceiptEmailInput: null,
+  testReceiptEmailButton: null,
   cashPaymentAmount: null,
   cashPaymentDate: null,
   cashPaymentReason: null,
@@ -2015,6 +2017,17 @@ function ensureCashPaymentSection() {
           <button id="cash-payment-submit-button" class="primary-action" type="submit">Registrar pago y generar recibo</button>
         </div>
       </form>
+      <form id="test-receipt-email-form" class="form-card settings-form">
+        <h4>Probar el envío de recibos por mail</h4>
+        <p class="section-description">Manda un recibo de muestra, con datos inventados, al correo que escribas. Sirve para comprobar que los mails salen. No toca ningún inquilino ni pago.</p>
+        <label>
+          Correo de destino
+          <input id="test-receipt-email" name="email" type="email" placeholder="tu@correo.com" required />
+        </label>
+        <div class="auth-actions">
+          <button id="test-receipt-email-button" class="ghost-action" type="submit">Enviar recibo de prueba</button>
+        </div>
+      </form>
     `;
 
     if (manualChargeSection) {
@@ -2049,6 +2062,13 @@ function ensureCashPaymentSection() {
     syncCashPaymentAmount,
   );
   elements.cashPaymentForm?.addEventListener("submit", handleCashPaymentSubmit);
+  elements.testReceiptEmailInput = section.querySelector("#test-receipt-email");
+  elements.testReceiptEmailButton = section.querySelector(
+    "#test-receipt-email-button",
+  );
+  section
+    .querySelector("#test-receipt-email-form")
+    ?.addEventListener("submit", handleTestReceiptEmailSubmit);
   elements.cashPaymentDate?.addEventListener("change", syncCashPaymentAmount);
   if (elements.cashPaymentDate && !elements.cashPaymentDate.value) {
     elements.cashPaymentDate.value = todayLocalDate();
@@ -2263,6 +2283,35 @@ function describeCashPaymentResult(data) {
     text: `Pago registrado, pero no se generó el recibo: ${data?.receiptError || "motivo desconocido"}`,
     type: "warning",
   };
+}
+
+async function handleTestReceiptEmailSubmit(event) {
+  event.preventDefault();
+  if (!isAdminRole()) {
+    setMessage("Solo administración puede enviar recibos de prueba.", "error");
+    return;
+  }
+  const email = String(elements.testReceiptEmailInput?.value || "").trim();
+  if (!email) {
+    setMessage("Escribí el correo al que querés mandar el recibo de prueba.", "error");
+    return;
+  }
+  try {
+    elements.testReceiptEmailButton?.setAttribute("disabled", "disabled");
+    setMessage("Enviando recibo de prueba...");
+    const result = await callWithClaimsRefreshRetry("sendTestReceiptEmail", {
+      email,
+    });
+    setMessage(
+      result.data?.message || "Recibo de prueba enviado.",
+      result.data?.ok ? "success" : "warning",
+    );
+  } catch (error) {
+    console.error(error);
+    setMessage(humanizeFunctionError(error), "error");
+  } finally {
+    elements.testReceiptEmailButton?.removeAttribute("disabled");
+  }
 }
 
 async function handleCashPaymentSubmit(event) {

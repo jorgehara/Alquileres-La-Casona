@@ -25,6 +25,7 @@ export {
   bootstrapInitialAdmin,
 } from "./modules/tenants.js";
 export { saveTenantAdminNote } from "./modules/tenantNotes.js";
+export { sendTestReceiptEmail } from "./modules/testReceiptEmail.js";
 export {
   generateMonthlyCharges,
   ensureTenantCurrentCharge,

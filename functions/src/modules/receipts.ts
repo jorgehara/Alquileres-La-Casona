@@ -1066,6 +1066,86 @@ async function uploadReceiptPdf(storagePath: string, buffer: Buffer) {
   return `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(storagePath)}?alt=media&token=${downloadToken}`;
 }
 
+// Receipt with made-up data, sent to one address to check SMTP delivery.
+// It touches no database or storage.
+export async function sendSampleReceiptEmail(recipient: string) {
+  const issuedAt = nowIso();
+  const verificationCode = "PRUEBA";
+  const verificationUrl = `${webAppUrl.value()}/verificar-comprobante.html?code=${verificationCode}`;
+  const amount = 390000;
+  const period = issuedAt.slice(0, 7);
+  const qrBuffer = await QRCode.toBuffer(verificationUrl, {
+    errorCorrectionLevel: "M",
+    width: 220,
+    margin: 1
+  });
+  const receipt: ReceiptRecord = {
+    receiptNumber: "PRUEBA-000000",
+    verificationCode,
+    contentHash: "prueba",
+    paymentId: "prueba",
+    chargeId: "prueba",
+    tenantId: "prueba",
+    apartmentId: "prueba",
+    ownerId: "prueba",
+    ownerName: "Propietario de prueba",
+    ownerDni: "00000000",
+    tenantName: "Inquilino de prueba",
+    tenantDni: "00000000",
+    apartmentLabel: "Departamento de prueba",
+    amount,
+    currency: "ARS",
+    period,
+    paymentMethod: "transfer",
+    paymentStatus: "approved",
+    effectivePaidAt: issuedAt,
+    issuedAt,
+    issuedBy: "prueba",
+    verificationUrl,
+    pdfStoragePath: "",
+    pdfUrl: "",
+    emailStatus: "pending",
+    sentAt: null,
+    resendCount: 0,
+    status: "generated",
+    lastError: "",
+    emailHistory: []
+  };
+  const pdfBuffer = await buildReceiptPdf({
+    receiptNumber: receipt.receiptNumber,
+    issuedAt,
+    owner: {
+      id: "prueba",
+      fullName: receipt.ownerName,
+      dni: receipt.ownerDni,
+      email: "",
+      phone: "",
+      transferBlock: "",
+      alias: "",
+      cbu: ""
+    },
+    tenant: { fullName: receipt.tenantName, dni: receipt.tenantDni },
+    apartmentLabel: receipt.apartmentLabel,
+    amount,
+    currency: receipt.currency,
+    period,
+    effectivePaidAt: issuedAt,
+    paymentId: receipt.paymentId,
+    paymentMethod: receipt.paymentMethod,
+    verificationCode,
+    verificationUrl,
+    contentHash: receipt.contentHash,
+    qrBuffer
+  });
+  return deliverReceiptEmail({
+    tenantEmail: recipient,
+    tenantName: receipt.tenantName,
+    receipt,
+    pdfBuffer,
+    subjectPrefix: "[PRUEBA] "
+  });
+}
+
 async function downloadStoredPdf(storagePath: string) {
   const bucket = storage.bucket();
   const file = bucket.file(storagePath);
@@ -1078,6 +1158,7 @@ async function deliverReceiptEmail(input: {
   tenantName: string;
   receipt: ReceiptRecord;
   pdfBuffer: Buffer;
+  subjectPrefix?: string;
 }) {
   const host = smtpHost.value();
   const user = smtpUser.value();
@@ -1100,7 +1181,7 @@ async function deliverReceiptEmail(input: {
     await transporter.sendMail({
       from,
       to: input.tenantEmail,
-      subject: `Comprobante de pago de alquiler - ${formatPeriod(input.receipt.period)}`,
+      subject: `${input.subjectPrefix ?? ""}Comprobante de pago de alquiler - ${formatPeriod(input.receipt.period)}`,
       text: buildReceiptEmailText(input.tenantName, input.receipt),
       html: buildReceiptEmailHtml(input.tenantName, input.receipt),
       attachments: [
